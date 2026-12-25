@@ -1,0 +1,413 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isVerifiedAdmin() {
+      return isVerifiedUser()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'tamagon.takahashi@gmail.com';
+    }
+
+    function isValidCommunityWordbook(d) {
+      return d is map
+        && d.keys().hasAll(['overrides', 'additions', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['overrides', 'additions', 'updatedAt', 'updatedBy'])
+        && d.overrides is map && d.overrides.size() <= 4000
+        && d.additions is list && d.additions.size() <= 1500
+        && (d.additions.size() == 0 || (
+          d.additions[0] is map
+          && d.additions[0].keys().hasAll(['id', 'word', 'meaning', 'partOfSpeech', 'example', 'exampleTranslation', 'chapter'])
+          && d.additions[0].keys().hasOnly(['id', 'word', 'meaning', 'partOfSpeech', 'example', 'exampleTranslation', 'chapter'])
+          && d.additions[0].id is int && d.additions[0].id >= 1 && d.additions[0].id <= 10000000
+          && d.additions[0].word is string && d.additions[0].word.size() >= 1 && d.additions[0].word.size() <= 120
+          && d.additions[0].meaning is string && d.additions[0].meaning.size() >= 1 && d.additions[0].meaning.size() <= 200
+          && d.additions[0].partOfSpeech is string && d.additions[0].partOfSpeech.size() >= 1 && d.additions[0].partOfSpeech.size() <= 32
+          && d.additions[0].example is string && d.additions[0].example.size() <= 300
+          && d.additions[0].exampleTranslation is string && d.additions[0].exampleTranslation.size() <= 300
+          && d.additions[0].chapter is int && d.additions[0].chapter >= 1 && d.additions[0].chapter <= 5
+        ))
+        && d.updatedAt is timestamp
+        && isValidId(d.updatedBy)
+        && d.updatedBy == request.auth.uid;
+    }
+
+    function isValidGlobalWordStats(d) {
+      return d is map
+        && d.keys().hasAll(['correct', 'incorrect', 'userCount', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['correct', 'incorrect', 'userCount', 'updatedAt', 'updatedBy'])
+        && d.correct is map && d.correct.size() <= 4000
+        && d.incorrect is map && d.incorrect.size() <= 4000
+        && d.userCount is int && d.userCount >= 0 && d.userCount <= 1000000
+        && d.updatedAt is timestamp
+        && isValidId(d.updatedBy)
+        && d.updatedBy == request.auth.uid;
+    }
+
+    function isValidWordProgressBackup(d) {
+      return d is map
+        && d.keys().hasAll(['ownerId', 'correct', 'incorrect', 'updatedAt'])
+        && d.keys().hasOnly(['ownerId', 'correct', 'incorrect', 'updatedAt'])
+        && isValidId(d.ownerId)
+        && d.ownerId == request.auth.uid
+        && d.correct is map && d.correct.size() <= 4000
+        && d.incorrect is map && d.incorrect.size() <= 4000
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStats(s) {
+      return s is map
+        && s.keys().hasAll([
+          'solvedQuizzesCount',
+          'correctAnswersCount',
+          'totalAnswersCount',
+          'streakDays',
+          'lastStudyDate',
+          'pointsXP',
+          'badgedIds',
+          'lastBonusClaimedDate',
+          'viewedWordsCount',
+          'wordProgress',
+          'xpHistory',
+          'favoriteWordIds',
+          'bestSprintScore',
+          'sprintRunsCount',
+          'sprintCorrectTotal',
+          'sprintAnswersTotal',
+          'sprintLastScore',
+          'jpToEnCorrect',
+          'jpToEnTotal',
+          'enToJpCorrect',
+          'enToJpTotal'
+        ])
+        && s.keys().hasOnly([
+          'solvedQuizzesCount',
+          'correctAnswersCount',
+          'totalAnswersCount',
+          'streakDays',
+          'lastStudyDate',
+          'pointsXP',
+          'badgedIds',
+          'lastBonusClaimedDate',
+          'viewedWordsCount',
+          'wordProgress',
+          'xpHistory',
+          'favoriteWordIds',
+          'bestSprintScore',
+          'sprintRunsCount',
+          'sprintCorrectTotal',
+          'sprintAnswersTotal',
+          'sprintLastScore',
+          'jpToEnCorrect',
+          'jpToEnTotal',
+          'enToJpCorrect',
+          'enToJpTotal',
+          'studyTimeHistory',
+          'customWords'
+        ])
+        && s.solvedQuizzesCount is int && s.solvedQuizzesCount >= 0 && s.solvedQuizzesCount <= 1000000
+        && s.correctAnswersCount is int && s.correctAnswersCount >= 0 && s.correctAnswersCount <= 10000000
+        && s.totalAnswersCount is int && s.totalAnswersCount >= 0 && s.totalAnswersCount <= 10000000
+        && s.correctAnswersCount <= s.totalAnswersCount
+        && s.streakDays is int && s.streakDays >= 0 && s.streakDays <= 100000
+        && s.pointsXP is int && s.pointsXP >= 0 && s.pointsXP <= 100000000
+        && s.viewedWordsCount is int && s.viewedWordsCount >= 0 && s.viewedWordsCount <= 10000000
+        && s.bestSprintScore is int && s.bestSprintScore >= 0 && s.bestSprintScore <= 40
+        && s.sprintRunsCount is int && s.sprintRunsCount >= 0 && s.sprintRunsCount <= 1000000
+        && s.sprintCorrectTotal is int && s.sprintCorrectTotal >= 0 && s.sprintCorrectTotal <= 10000000
+        && s.sprintAnswersTotal is int && s.sprintAnswersTotal >= 0 && s.sprintAnswersTotal <= 10000000
+        && s.sprintCorrectTotal <= s.sprintAnswersTotal
+        && s.sprintLastScore is int && s.sprintLastScore >= 0 && s.sprintLastScore <= 40
+        && s.jpToEnCorrect is int && s.jpToEnCorrect >= 0 && s.jpToEnCorrect <= 10000000
+        && s.jpToEnTotal is int && s.jpToEnTotal >= 0 && s.jpToEnTotal <= 10000000
+        && s.jpToEnCorrect <= s.jpToEnTotal
+        && s.enToJpCorrect is int && s.enToJpCorrect >= 0 && s.enToJpCorrect <= 10000000
+        && s.enToJpTotal is int && s.enToJpTotal >= 0 && s.enToJpTotal <= 10000000
+        && s.enToJpCorrect <= s.enToJpTotal
+        && s.lastStudyDate is string && s.lastStudyDate.size() <= 32
+        && s.lastBonusClaimedDate is string && s.lastBonusClaimedDate.size() <= 32
+        && s.badgedIds is list && s.badgedIds.size() <= 100
+        && (s.badgedIds.size() == 0 || (s.badgedIds[0] is string && s.badgedIds[0].size() <= 64))
+        && s.favoriteWordIds is list && s.favoriteWordIds.size() <= 3600
+        && (s.favoriteWordIds.size() == 0 || s.favoriteWordIds[0] is int)
+        && s.wordProgress is map && s.wordProgress.size() <= 3600
+        && s.xpHistory is map && s.xpHistory.size() <= 4000
+        && (!('studyTimeHistory' in s) || (s.studyTimeHistory is map && s.studyTimeHistory.size() <= 4000))
+        && (!('customWords' in s) || (
+          s.customWords is list
+          && s.customWords.size() <= 1500
+          && (s.customWords.size() == 0 || (
+            s.customWords[0] is map
+            && s.customWords[0].keys().hasAll(['id', 'word', 'meaning', 'partOfSpeech', 'example', 'exampleTranslation', 'chapter'])
+            && s.customWords[0].keys().hasOnly(['id', 'word', 'meaning', 'partOfSpeech', 'example', 'exampleTranslation', 'chapter'])
+            && s.customWords[0].id is int && s.customWords[0].id >= 10001 && s.customWords[0].id <= 10000000
+            && s.customWords[0].word is string && s.customWords[0].word.size() >= 1 && s.customWords[0].word.size() <= 120
+            && s.customWords[0].meaning is string && s.customWords[0].meaning.size() >= 1 && s.customWords[0].meaning.size() <= 200
+            && s.customWords[0].partOfSpeech is string && s.customWords[0].partOfSpeech.size() >= 1 && s.customWords[0].partOfSpeech.size() <= 32
+            && s.customWords[0].example is string && s.customWords[0].example.size() <= 300
+            && s.customWords[0].exampleTranslation is string && s.customWords[0].exampleTranslation.size() <= 300
+            && s.customWords[0].chapter is int && s.customWords[0].chapter == 5
+          ))
+        ));
+    }
+
+    function isValidPreferences(p) {
+      return p is map
+        && p.keys().hasAll([
+          'language',
+          'darkMode',
+          'brightness',
+          'animationSpeed',
+          'audioSpeed',
+          'audioEnabled'
+        ])
+        && p.keys().hasOnly([
+          'language',
+          'darkMode',
+          'brightness',
+          'animationSpeed',
+          'audioSpeed',
+          'audioEnabled',
+          'hideFromLeaderboard',
+          'solidGlass',
+          'nickname'
+        ])
+        && p.language is string && p.language.size() <= 8 && (p.language == 'ja' || p.language == 'en')
+        && p.darkMode is bool
+        && p.brightness is number && p.brightness >= 50 && p.brightness <= 120
+        && p.animationSpeed is number && p.animationSpeed >= 40 && p.animationSpeed <= 200
+        && p.audioSpeed is number && p.audioSpeed >= 0.25 && p.audioSpeed <= 3
+        && p.audioEnabled is bool
+        && (!('hideFromLeaderboard' in p) || p.hideFromLeaderboard is bool)
+        && (!('solidGlass' in p) || p.solidGlass is bool)
+        && (!('nickname' in p) || (p.nickname is string && p.nickname.size() <= 40));
+    }
+
+    function isValidUserSync(data) {
+      return data is map
+        && data.keys().hasAll(['ownerId', 'stats', 'preferences', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'stats', 'preferences', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidStats(data.stats)
+        && isValidPreferences(data.preferences)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(d) {
+      return d is map
+        && d.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'photoURL',
+          'bestScore',
+          'bestAccuracy',
+          'lastScore',
+          'totalRuns',
+          'totalCorrect',
+          'totalAnswers',
+          'cumulativeAccuracy',
+          'pointsXP',
+          'streakDays',
+          'masteredCount',
+          'solvedQuizzesCount',
+          'quizType',
+          'achievedAt',
+          'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'photoURL',
+          'bestScore',
+          'bestAccuracy',
+          'lastScore',
+          'totalRuns',
+          'totalCorrect',
+          'totalAnswers',
+          'cumulativeAccuracy',
+          'pointsXP',
+          'streakDays',
+          'masteredCount',
+          'solvedQuizzesCount',
+          'quizType',
+          'achievedAt',
+          'updatedAt'
+        ])
+        && isValidId(d.ownerId)
+        && d.ownerId == request.auth.uid
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 64
+        && d.photoURL is string && d.photoURL.size() <= 512
+        && d.bestScore is int && d.bestScore >= 0 && d.bestScore <= 40
+        && d.bestAccuracy is int && d.bestAccuracy >= 0 && d.bestAccuracy <= 100
+        && d.lastScore is int && d.lastScore >= 0 && d.lastScore <= 40
+        && d.totalRuns is int && d.totalRuns >= 0 && d.totalRuns <= 1000000
+        && d.totalCorrect is int && d.totalCorrect >= 0 && d.totalCorrect <= 10000000
+        && d.totalAnswers is int && d.totalAnswers >= 0 && d.totalAnswers <= 10000000
+        && d.totalCorrect <= d.totalAnswers
+        && (d.totalAnswers == 0 ? d.bestScore == 0 : d.bestScore <= d.totalCorrect)
+        && d.cumulativeAccuracy is int && d.cumulativeAccuracy >= 0 && d.cumulativeAccuracy <= 100
+        && d.pointsXP is int && d.pointsXP >= 0 && d.pointsXP <= 100000000
+        && d.streakDays is int && d.streakDays >= 0 && d.streakDays <= 100000
+        && d.masteredCount is int && d.masteredCount >= 0 && d.masteredCount <= 3600
+        && d.solvedQuizzesCount is int && d.solvedQuizzesCount >= 0 && d.solvedQuizzesCount <= 1000000
+        && d.quizType is string && d.quizType.size() <= 16 && (d.quizType == 'jp_to_en' || d.quizType == 'en_to_jp')
+        && d.achievedAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isLegacyUserSyncDoc(docData) {
+      return !('ownerId' in docData)
+        || !(docData.ownerId is string)
+        || docData.ownerId != request.auth.uid
+        || !('createdAt' in docData)
+        || !(docData.createdAt is timestamp)
+        || !('stats' in docData)
+        || !('preferences' in docData)
+        || !docData.keys().hasOnly(['ownerId', 'stats', 'preferences', 'createdAt', 'updatedAt']);
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isVerifiedAdmin());
+      allow list: if isVerifiedAdmin() && request.query.limit != null && request.query.limit <= 500;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserSync(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserSync(incoming())
+        && (
+          !('ownerId' in existing())
+          || !(existing().ownerId is string)
+          || existing().ownerId != request.auth.uid
+          || incoming().ownerId == existing().ownerId
+        )
+        && (
+          ('createdAt' in existing() && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt)
+          || ((!('createdAt' in existing()) || !(existing().createdAt is timestamp)) && incoming().createdAt == request.time)
+        )
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['stats', 'preferences', 'updatedAt'])
+          || isLegacyUserSyncDoc(existing())
+        );
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /sprintLeaderboard/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().achievedAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (incoming().bestScore > existing().bestScore || incoming().bestScore == 0 || incoming().achievedAt == existing().achievedAt)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'photoURL',
+          'bestScore',
+          'bestAccuracy',
+          'lastScore',
+          'totalRuns',
+          'totalCorrect',
+          'totalAnswers',
+          'cumulativeAccuracy',
+          'pointsXP',
+          'streakDays',
+          'masteredCount',
+          'solvedQuizzesCount',
+          'quizType',
+          'achievedAt',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /communityWordbook/{docId} {
+      allow get: if isValidId(docId) && docId == 'current';
+      allow list: if false;
+      allow create: if isValidId(docId)
+        && docId == 'current'
+        && isVerifiedAdmin()
+        && isValidCommunityWordbook(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && docId == 'current'
+        && isVerifiedAdmin()
+        && isValidCommunityWordbook(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['overrides', 'additions', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
+
+    match /globalWordStats/{docId} {
+      allow get: if isValidId(docId) && docId == 'current';
+      allow list: if false;
+      allow create: if isValidId(docId)
+        && docId == 'current'
+        && isVerifiedAdmin()
+        && isValidGlobalWordStats(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && docId == 'current'
+        && isVerifiedAdmin()
+        && isValidGlobalWordStats(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['correct', 'incorrect', 'userCount', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
+
+    match /wordProgressBackups/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isVerifiedAdmin());
+      allow list: if isVerifiedAdmin() && request.query.limit != null && request.query.limit <= 500;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidWordProgressBackup(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidWordProgressBackup(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['correct', 'incorrect', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+  }
+}

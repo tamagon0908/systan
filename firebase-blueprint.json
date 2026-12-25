@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "UserSync": {
+      "title": "UserSync",
+      "description": "Cross-device synchronized vocabulary learning stats, 30s sprint metrics, and user preferences for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID owning this sync document."
+        },
+        "stats": {
+          "type": "object",
+          "description": "User vocabulary quiz statistics, mode breakdowns, 30-second sprint metrics, progress map, XP history, daily studyTimeHistory (seconds per YYYY-MM-DD), favorites, and user-added customWords."
+        },
+        "preferences": {
+          "type": "object",
+          "description": "User UI, audio, solidGlass mode, leaderboard visibility, and display nickname preferences."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "stats", "preferences", "createdAt", "updatedAt"]
+    },
+    "SprintLeaderboardEntry": {
+      "title": "SprintLeaderboardEntry",
+      "description": "Public-safe 30-second sprint quiz leaderboard record and cumulative summary stats for signed-in users (no PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Display name shown on the ranking board."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional HTTPS avatar URL."
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest number of valid correct answers achieved within 30 seconds (0-40)."
+        },
+        "bestAccuracy": {
+          "type": "integer",
+          "description": "Accuracy percentage (0-100) on the user's best 30-second run."
+        },
+        "lastScore": {
+          "type": "integer",
+          "description": "Most recent valid 30-second run score (0-40)."
+        },
+        "totalRuns": {
+          "type": "integer",
+          "description": "Total completed 30-second sprint runs."
+        },
+        "totalCorrect": {
+          "type": "integer",
+          "description": "Cumulative correct answers across all quizzes."
+        },
+        "totalAnswers": {
+          "type": "integer",
+          "description": "Cumulative attempted answers across all quizzes."
+        },
+        "cumulativeAccuracy": {
+          "type": "integer",
+          "description": "Cumulative accuracy percentage (0-100)."
+        },
+        "pointsXP": {
+          "type": "integer",
+          "description": "Total earned XP."
+        },
+        "streakDays": {
+          "type": "integer",
+          "description": "Current daily study streak."
+        },
+        "masteredCount": {
+          "type": "integer",
+          "description": "Number of mastered words."
+        },
+        "solvedQuizzesCount": {
+          "type": "integer",
+          "description": "Completed standard quiz sessions count."
+        },
+        "quizType": {
+          "type": "string",
+          "enum": ["jp_to_en", "en_to_jp"],
+          "description": "Quiz direction used for the user's best 30-second run."
+        },
+        "achievedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when best score was achieved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when entry was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "photoURL",
+        "bestScore",
+        "bestAccuracy",
+        "lastScore",
+        "totalRuns",
+        "totalCorrect",
+        "totalAnswers",
+        "cumulativeAccuracy",
+        "pointsXP",
+        "streakDays",
+        "masteredCount",
+        "solvedQuizzesCount",
+        "quizType",
+        "achievedAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityWordbook": {
+      "title": "CommunityWordbook",
+      "description": "Durable public-readable vocabulary overrides and shared additions approved from user mistake reports (no PII).",
+      "type": "object",
+      "properties": {
+        "overrides": {
+          "type": "object",
+          "description": "Map keyed by wordId string containing approved field overrides and ISO updatedAt timestamp."
+        },
+        "additions": {
+          "type": "object",
+          "description": "List of approved community-added words (stored as a bounded array of word objects, max 1500)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when community wordbook was last updated."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated admin UID that last updated this document."
+        }
+      },
+      "required": ["overrides", "additions", "updatedAt", "updatedBy"]
+    },
+    "GlobalWordStats": {
+      "title": "GlobalWordStats",
+      "description": "Durable aggregated per-word accuracy counts rebuilt across all users' backups (no PII).",
+      "type": "object",
+      "properties": {
+        "correct": {
+          "type": "object",
+          "description": "Map of wordId string to cumulative correct count across all users."
+        },
+        "incorrect": {
+          "type": "object",
+          "description": "Map of wordId string to cumulative incorrect count across all users."
+        },
+        "userCount": {
+          "type": "integer",
+          "description": "Number of distinct user backups included in this aggregate."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when aggregate was last rebuilt."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated admin UID that rebuilt this aggregate."
+        }
+      },
+      "required": ["correct", "incorrect", "userCount", "updatedAt", "updatedBy"]
+    },
+    "WordProgressBackup": {
+      "title": "WordProgressBackup",
+      "description": "Anonymized per-user cumulative word accuracy snapshot used strictly to aggregate global word accuracy (no email, name, or photo).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user UID owning this snapshot."
+        },
+        "correct": {
+          "type": "object",
+          "description": "Map of wordId string to this user's cumulative correct count."
+        },
+        "incorrect": {
+          "type": "object",
+          "description": "Map of wordId string to this user's cumulative incorrect count."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when snapshot was last saved."
+        }
+      },
+      "required": ["ownerId", "correct", "incorrect", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSync"
+      },
+      "description": "Per-user cross-device sync document storing vocabulary stats, favorites, and preferences."
+    },
+    "/sprintLeaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/SprintLeaderboardEntry"
+      },
+      "description": "30-second sprint ranking entries and cumulative progress summaries for signed-in users."
+    },
+    "/communityWordbook/{docId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityWordbook"
+      },
+      "description": "Single durable document ('current') holding approved report word overrides and additions."
+    },
+    "/globalWordStats/{docId}": {
+      "schema": {
+        "$ref": "#/entities/GlobalWordStats"
+      },
+      "description": "Single durable document ('current') holding per-word accuracy counts aggregated from all users' backups."
+    },
+    "/wordProgressBackups/{userId}": {
+      "schema": {
+        "$ref": "#/entities/WordProgressBackup"
+      },
+      "description": "Anonymized per-user word accuracy backup snapshots for exact global accuracy aggregation."
+    }
+  }
+}

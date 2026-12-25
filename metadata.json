@@ -1,0 +1,6 @@
+{
+  "name": "System English Vocab Trainer",
+  "description": "An interactive web app for mastering System English Vocabulary with customizable quizzes, typing challenges, progress tracking, dynamic streaks, badges, audio text-to-speech, and responsive layouts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
