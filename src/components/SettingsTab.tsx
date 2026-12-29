@@ -24,6 +24,8 @@ import {
   Mail,
   Cloud,
   RefreshCw,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { AppLanguage, AppTranslation } from '../types';
@@ -81,6 +83,8 @@ interface SettingsTabProps {
   onImportLegacyEmail?: (email: string, password: string) => Promise<LegacyImportSummary>;
   onExportBackup?: () => void;
   onImportBackup?: (rawJson: string) => Promise<Omit<LegacyImportSummary, 'displayName'>>;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onResetProgress: () => void;
   t: AppTranslation;
 }
@@ -111,6 +115,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onImportLegacyEmail,
   onExportBackup,
   onImportBackup,
+  isFullscreen = false,
+  onToggleFullscreen,
   onResetProgress,
   t,
 }) => {
@@ -669,6 +675,50 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             size="md"
           />
         </div>
+
+        {/* Browser Fullscreen Mode */}
+        {onToggleFullscreen && (
+          <div className="flex items-center justify-between gap-3 sm:gap-4 pt-5 border-t border-slate-900/10 dark:border-white/10">
+            <div className="space-y-0.5 min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4 text-[#007AFF] dark:text-[#60A5FA] shrink-0" />
+                ) : (
+                  <Maximize2 className="w-4 h-4 text-[#007AFF] dark:text-[#60A5FA] shrink-0" />
+                )}
+                {language === AppLanguage.JA ? '全画面表示' : 'Fullscreen Mode'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {language === AppLanguage.JA
+                  ? 'ブラウザのツールバーを隠して広く表示します（Escキーで終了）'
+                  : 'Hide browser toolbars for a larger play area (press Esc to exit)'}
+              </p>
+            </div>
+
+            <GlassButton
+              id="settings-fullscreen-toggle-btn"
+              type="button"
+              size="sm"
+              material={isFullscreen ? 'tinted' : 'clear'}
+              onClick={onToggleFullscreen}
+              icon={isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              iconPosition="start"
+              className={
+                isFullscreen
+                  ? 'shrink-0 bg-[#007AFF] dark:bg-[#0A84FF] text-white'
+                  : 'shrink-0'
+              }
+            >
+              {isFullscreen
+                ? language === AppLanguage.JA
+                  ? '終了'
+                  : 'Exit'
+                : language === AppLanguage.JA
+                  ? '全画面にする'
+                  : 'Enter'}
+            </GlassButton>
+          </div>
+        )}
 
         {/* Solid Glass Performance Mode Switch */}
         <div className="flex items-center justify-between gap-3 sm:gap-4 pt-5 border-t border-slate-900/10 dark:border-white/10">

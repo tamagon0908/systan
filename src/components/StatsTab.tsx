@@ -47,6 +47,7 @@ import {
 } from './liquid-glass/glass-dialog';
 import { fetchBannedUids, formatFriendlyErrorMessage, subscribeSprintLeaderboard } from '../lib/firebase';
 import { DailyActivityChart } from './DailyActivityChart';
+import { MasteryAnalyticsCharts } from './MasteryAnalyticsCharts';
 
 export type StatsSubTab = 'overview' | 'ranking';
 type RankingSortKey = 'accuracy' | 'totalCorrect' | 'bestScore' | 'xp';
@@ -152,10 +153,6 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     perfectMasteredCount,
     weakWordsCount,
     generalProgressRatio,
-    ch1,
-    ch2,
-    ch3,
-    ch4,
     posStats,
     topWeakWords,
   } = useMemo(() => {
@@ -192,9 +189,6 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       return a.accuracy - b.accuracy;
     });
 
-    const totals = [0, 0, 0, 0];
-    const mastered = [0, 0, 0, 0];
-
     const posBuckets: Record<string, { label: string; total: number; mastered: number }> = {
       動詞: { label: '動詞', total: 0, mastered: 0 },
       名詞: { label: '名詞', total: 0, mastered: 0 },
@@ -204,12 +198,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     };
 
     for (const w of words) {
-      const idx = w.chapter - 1;
       const isMastered = masteredSet.has(w.id);
-      if (idx >= 0 && idx < 4) {
-        totals[idx]++;
-        if (isMastered) mastered[idx]++;
-      }
       const posKey =
         w.partOfSpeech.includes('動詞')
           ? '動詞'
@@ -224,22 +213,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       if (isMastered) posBuckets[posKey].mastered += 1;
     }
 
-    const buildStage = (idx: number) => ({
-      mastered: mastered[idx],
-      total: totals[idx],
-      ratio: totals[idx] > 0 ? Math.round((mastered[idx] / totals[idx]) * 100) || 0 : 0,
-    });
-
     return {
       masteredCount: masteredSet.size,
       perfectMasteredCount: perfectSet.size,
       weakWordsCount: weakEntries.length,
       generalProgressRatio:
         totalWordsCount > 0 ? Math.round((masteredSet.size / totalWordsCount) * 100) || 0 : 0,
-      ch1: buildStage(0),
-      ch2: buildStage(1),
-      ch3: buildStage(2),
-      ch4: buildStage(3),
       posStats: Object.values(posBuckets).map((b) => ({
         ...b,
         ratio: b.total > 0 ? Math.round((b.mastered / b.total) * 100) : 0,
@@ -724,79 +703,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             </GlassCard>
           </div>
 
-          {/* Stage Breakdown Progress */}
-          <GlassCard className="p-4 sm:p-6 space-y-5">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 pb-3 border-b border-slate-900/10 dark:border-white/10">
-              <BarChart3 className="w-4 h-4 text-[#007AFF] dark:text-[#60A5FA]" />
-              ステージごとのマスター進捗
-            </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 tabular-nums">
-              <div className="space-y-4 min-w-0">
-                <div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-bold mb-1.5">
-                    <span className="text-slate-800 dark:text-slate-200">Stage 1 : 1～600番（基本英単語）</span>
-                    <span className="text-slate-500 dark:text-slate-400 shrink-0">
-                      {ch1.mastered} / {ch1.total} ({ch1.ratio}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-2.5 bg-slate-900/10 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      style={{ width: `${ch1.ratio}%` }}
-                      className="bg-gradient-to-r from-teal-400 to-emerald-500 h-full rounded-full transition-all"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-bold mb-1.5">
-                    <span className="text-slate-800 dark:text-slate-200">Stage 2 : 601～1200番（必須英単語）</span>
-                    <span className="text-slate-500 dark:text-slate-400 shrink-0">
-                      {ch2.mastered} / {ch2.total} ({ch2.ratio}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-2.5 bg-slate-900/10 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      style={{ width: `${ch2.ratio}%` }}
-                      className="bg-gradient-to-r from-sky-400 to-[#007AFF] h-full rounded-full transition-all"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-4 min-w-0">
-                <div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-bold mb-1.5">
-                    <span className="text-slate-800 dark:text-slate-200">Stage 3 : 1201～1700番（実力英単語）</span>
-                    <span className="text-slate-500 dark:text-slate-400 shrink-0">
-                      {ch3.mastered} / {ch3.total} ({ch3.ratio}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-2.5 bg-slate-900/10 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      style={{ width: `${ch3.ratio}%` }}
-                      className="bg-gradient-to-r from-indigo-500 to-violet-500 h-full rounded-full transition-all"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-bold mb-1.5">
-                    <span className="text-slate-800 dark:text-slate-200">Stage 4 : 1701～2027番（最難関＆多義語）</span>
-                    <span className="text-slate-500 dark:text-slate-400 shrink-0">
-                      {ch4.mastered} / {ch4.total} ({ch4.ratio}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-2.5 bg-slate-900/10 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      style={{ width: `${ch4.ratio}%` }}
-                      className="bg-gradient-to-r from-violet-500 to-rose-500 h-full rounded-full transition-all"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </GlassCard>
+          {/* Stage & Word Mastery Charts (Recharts) */}
+          <MasteryAnalyticsCharts
+            words={words}
+            wordProgress={stats.wordProgress}
+            language={language}
+          />
 
           {/* Daily Study Time & XP Progression (Recharts) */}
           <DailyActivityChart

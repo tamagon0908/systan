@@ -64,10 +64,10 @@ const CARD_OPTICS: GlassOptics = {
   shadow: 0,
 }
 const SHADOW = '0 16.5px 36px rgba(0, 0, 0, 0.08), 0 26.4px 55.9px rgba(0, 0, 0, 0.08)'
-const TINT = 0.85
+const TINT = 0.88
 /** Dark glass: its own tint colour and cover, a white line just inside the rim and a faint black outline on the very edge. */
-const DARK = { tintColor: '#282828', tint: 0.62, borderColor: '#ffffff', borderAlpha: 0.45, outlineColor: '#000000', outlineAlpha: 0.17 }
-const BLUR = 3
+const DARK = { tintColor: '#1e293b', tint: 0.8, borderColor: '#ffffff', borderAlpha: 0.32, outlineColor: '#000000', outlineAlpha: 0.17 }
+const BLUR = 10
 
 // The look before the glass draws (first paint, and the permanent look without WebGL2):
 // the same tint, frost and line in CSS, through --glass-card-tint (-dark) and --glass-card-blur.

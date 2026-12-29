@@ -1454,3 +1454,248 @@ export async function rebuildGlobalWordStatsFromAllBackups(
     updatedAt: nowIso,
   };
 }
+
+export interface AdminCloudUserSnapshot {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  createdAt: string;
+  updatedAt: string;
+  totalAnswersCount: number;
+  correctAnswersCount: number;
+  jpToEnCorrect: number;
+  jpToEnTotal: number;
+  enToJpCorrect: number;
+  enToJpTotal: number;
+  bestSprintScore: number;
+  sprintLastScore: number;
+  sprintRunsCount: number;
+  sprintCorrectTotal: number;
+  sprintAnswersTotal: number;
+  solvedQuizzesCount: number;
+  viewedWordsCount: number;
+  masteredCount: number;
+  favoriteCount: number;
+  weakWordsCount: number;
+  pointsXP: number;
+  streakDays: number;
+  lastStudyDate: string;
+  source: 'users' | 'leaderboard' | 'both';
+}
+
+function firestoreValueToIso(val: unknown): string {
+  if (!val) return '';
+  if (val instanceof Timestamp) {
+    try {
+      return val.toDate().toISOString();
+    } catch {
+      return '';
+    }
+  }
+  if (typeof val === 'string') {
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+  }
+  if (typeof val === 'object' && val !== null && 'seconds' in val) {
+    const secs = Number((val as { seconds?: unknown }).seconds);
+    if (Number.isFinite(secs) && secs > 0) {
+      return new Date(secs * 1000).toISOString();
+    }
+  }
+  return '';
+}
+
+function pickLatestIso(a: string, b: string): string {
+  if (!a) return b;
+  if (!b) return a;
+  return b.localeCompare(a) > 0 ? b : a;
+}
+
+function pickEarliestIso(a: string, b: string): string {
+  if (!a) return b;
+  if (!b) return a;
+  return b.localeCompare(a) < 0 ? b : a;
+}
+
+/**
+ * Fetches all registered users across all time from Firestore `/users` (admin-only list rule)
+ * and enriches display names / avatars / sprint stats from `/sprintLeaderboard`.
+ */
+export async function fetchAllRegisteredUsersForAdmin(
+  user: User
+): Promise<AdminCloudUserSnapshot[]> {
+  if (!isVerifiedAdminUser(user)) {
+    throw new Error('ADMIN_REQUIRED');
+  }
+
+  const byUid = new Map<string, AdminCloudUserSnapshot>();
+
+  // 1. Paginate all permanent /users/* records (bounded cursor pagination)
+  try {
+    let lastUserDocId: string | null = null;
+    for (let page = 0; page < 10; page += 1) {
+      const q = lastUserDocId
+        ? query(
+            collection(db, 'users'),
+            orderBy(documentId()),
+            startAfter(lastUserDocId),
+            limit(200)
+          )
+        : query(collection(db, 'users'), orderBy(documentId()), limit(200));
+      const snap = await getDocs(q);
+      if (snap.empty) break;
+
+      for (const d of snap.docs) {
+        const raw = d.data() as Record<string, unknown>;
+        const rawStats = (raw.stats && typeof raw.stats === 'object'
+          ? raw.stats
+          : {}) as Partial<UserStats>;
+        const rawPrefs = (raw.preferences && typeof raw.preferences === 'object'
+          ? raw.preferences
+          : {}) as Partial<UserPreferences>;
+
+        const nickname =
+          typeof rawPrefs.nickname === 'string'
+            ? rawPrefs.nickname.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 64)
+            : '';
+
+        const wpObj = rawStats.wordProgress && typeof rawStats.wordProgress === 'object'
+          ? rawStats.wordProgress
+          : {};
+        let wpCorrect = 0;
+        let wpIncorrect = 0;
+        for (const prog of Object.values(wpObj)) {
+          if (!prog || typeof prog !== 'object') continue;
+          const p = prog as { correctCount?: unknown; incorrectCount?: unknown };
+          wpCorrect += clampInt(p.correctCount, 0, 1_000_000, 0);
+          wpIncorrect += clampInt(p.incorrectCount, 0, 1_000_000, 0);
+        }
+
+        const storedCorrect = clampInt(rawStats.correctAnswersCount, 0, 10_000_000, 0);
+        const storedTotal = clampInt(rawStats.totalAnswersCount, 0, 10_000_000, 0);
+        const wpTotal = wpCorrect + wpIncorrect;
+        const useWpTotals = wpTotal > storedTotal;
+
+        const cleanStatsForCount = sanitizeStatsForCloud(rawStats as UserStats);
+        const masteredCount = clampInt(countMasteredWords(cleanStatsForCount), 0, 10_000, 0);
+
+        byUid.set(d.id, {
+          uid: d.id,
+          displayName: nickname,
+          photoURL: '',
+          createdAt: firestoreValueToIso(raw.createdAt),
+          updatedAt: firestoreValueToIso(raw.updatedAt),
+          totalAnswersCount: useWpTotals ? wpTotal : storedTotal,
+          correctAnswersCount: useWpTotals ? wpCorrect : Math.min(storedCorrect, storedTotal),
+          jpToEnCorrect: clampInt(rawStats.jpToEnCorrect, 0, 10_000_000, 0),
+          jpToEnTotal: clampInt(rawStats.jpToEnTotal, 0, 10_000_000, 0),
+          enToJpCorrect: clampInt(rawStats.enToJpCorrect, 0, 10_000_000, 0),
+          enToJpTotal: clampInt(rawStats.enToJpTotal, 0, 10_000_000, 0),
+          bestSprintScore: clampInt(rawStats.bestSprintScore, 0, MAX_VALID_SPRINT_SCORE, 0),
+          sprintLastScore: clampInt(rawStats.sprintLastScore, 0, MAX_VALID_SPRINT_SCORE, 0),
+          sprintRunsCount: clampInt(rawStats.sprintRunsCount, 0, 1_000_000, 0),
+          sprintCorrectTotal: clampInt(rawStats.sprintCorrectTotal, 0, 10_000_000, 0),
+          sprintAnswersTotal: clampInt(rawStats.sprintAnswersTotal, 0, 10_000_000, 0),
+          solvedQuizzesCount: clampInt(rawStats.solvedQuizzesCount, 0, 1_000_000, 0),
+          viewedWordsCount: clampInt(cleanStatsForCount.viewedWordsCount, 0, 10_000_000, 0),
+          masteredCount,
+          favoriteCount: Array.isArray(cleanStatsForCount.favoriteWordIds)
+            ? cleanStatsForCount.favoriteWordIds.length
+            : 0,
+          weakWordsCount: clampInt(countWeakWords(cleanStatsForCount), 0, 10_000, 0),
+          pointsXP: clampInt(rawStats.pointsXP, 0, 100_000_000, 0),
+          streakDays: clampInt(rawStats.streakDays, 0, 100_000, 0),
+          lastStudyDate: typeof rawStats.lastStudyDate === 'string' ? rawStats.lastStudyDate : '',
+          source: 'users',
+        });
+      }
+
+      if (snap.docs.length < 200) break;
+      lastUserDocId = snap.docs[snap.docs.length - 1].id;
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'users');
+  }
+
+  // 2. Enrich with displayName, photoURL, and sprint stats from /sprintLeaderboard (rule limit <= 100)
+  try {
+    const lbSnap = await getDocs(query(collection(db, 'sprintLeaderboard'), limit(100)));
+    for (const d of lbSnap.docs) {
+      const raw = d.data() as Record<string, unknown>;
+      const lbName =
+        typeof raw.displayName === 'string'
+          ? raw.displayName.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 64)
+          : '';
+      const lbPhoto = typeof raw.photoURL === 'string' ? getSafePublicPhotoUrl(raw.photoURL) : '';
+      const lbUpdated = firestoreValueToIso(raw.updatedAt);
+      const lbAchieved = firestoreValueToIso(raw.achievedAt);
+      const lbCorrect = clampInt(raw.totalCorrect, 0, 10_000_000, 0);
+      const lbTotal = clampInt(raw.totalAnswers, 0, 10_000_000, 0);
+      const lbBest = clampInt(raw.bestScore, 0, MAX_VALID_SPRINT_SCORE, 0);
+      const lbLast = clampInt(raw.lastScore, 0, MAX_VALID_SPRINT_SCORE, 0);
+      const lbRuns = clampInt(raw.totalRuns, 0, 1_000_000, 0);
+      const lbXp = clampInt(raw.pointsXP, 0, 100_000_000, 0);
+      const lbStreak = clampInt(raw.streakDays, 0, 100_000, 0);
+      const lbMastered = clampInt(raw.masteredCount, 0, 10_000, 0);
+      const lbSolved = clampInt(raw.solvedQuizzesCount, 0, 1_000_000, 0);
+
+      const existing = byUid.get(d.id);
+      if (!existing) {
+        byUid.set(d.id, {
+          uid: d.id,
+          displayName: lbName,
+          photoURL: lbPhoto,
+          createdAt: lbAchieved || lbUpdated,
+          updatedAt: lbUpdated || lbAchieved,
+          totalAnswersCount: lbTotal,
+          correctAnswersCount: Math.min(lbCorrect, lbTotal),
+          jpToEnCorrect: 0,
+          jpToEnTotal: 0,
+          enToJpCorrect: 0,
+          enToJpTotal: 0,
+          bestSprintScore: lbBest,
+          sprintLastScore: lbLast,
+          sprintRunsCount: lbRuns,
+          sprintCorrectTotal: 0,
+          sprintAnswersTotal: 0,
+          solvedQuizzesCount: lbSolved,
+          viewedWordsCount: 0,
+          masteredCount: lbMastered,
+          favoriteCount: 0,
+          weakWordsCount: 0,
+          pointsXP: lbXp,
+          streakDays: lbStreak,
+          lastStudyDate: '',
+          source: 'leaderboard',
+        });
+      } else {
+        const useLbTotals = lbTotal > existing.totalAnswersCount;
+        byUid.set(d.id, {
+          ...existing,
+          displayName: existing.displayName || lbName,
+          photoURL: existing.photoURL || lbPhoto,
+          createdAt: pickEarliestIso(existing.createdAt, lbAchieved),
+          updatedAt: pickLatestIso(existing.updatedAt, lbUpdated),
+          totalAnswersCount: useLbTotals ? lbTotal : existing.totalAnswersCount,
+          correctAnswersCount: useLbTotals
+            ? Math.min(lbCorrect, lbTotal)
+            : existing.correctAnswersCount,
+          bestSprintScore: Math.max(existing.bestSprintScore, lbBest),
+          sprintLastScore: existing.sprintLastScore || lbLast,
+          sprintRunsCount: Math.max(existing.sprintRunsCount, lbRuns),
+          solvedQuizzesCount: Math.max(existing.solvedQuizzesCount, lbSolved),
+          masteredCount: Math.max(existing.masteredCount, lbMastered),
+          pointsXP: Math.max(existing.pointsXP, lbXp),
+          streakDays: Math.max(existing.streakDays, lbStreak),
+          source: 'both',
+        });
+      }
+    }
+  } catch (err) {
+    // Non-fatal fallback: /users list already succeeded
+    console.warn('Could not load sprintLeaderboard for admin enrichment:', err);
+  }
+
+  return Array.from(byUid.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+

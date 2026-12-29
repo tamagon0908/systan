@@ -5,7 +5,18 @@
 
 import React, { useRef } from 'react';
 import type { User } from 'firebase/auth';
-import { Sun, Moon, Languages, UserCircle2, Cloud, AlertCircle } from 'lucide-react';
+import {
+  Sun,
+  Moon,
+  Languages,
+  UserCircle2,
+  Cloud,
+  CheckCircle2,
+  ShieldCheck,
+  AlertCircle,
+  Maximize2,
+  Minimize2,
+} from 'lucide-react';
 import { AppLanguage, AppTranslation } from '../types';
 import { GlassCard } from './liquid-glass/glass-card';
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from './liquid-glass/glass-button-group';
@@ -16,8 +27,11 @@ interface HeaderProps {
   darkMode: boolean;
   setDarkMode: (val: boolean) => void;
   authUser?: User | null;
+  isAdmin?: boolean;
   cloudSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
   onOpenAccountModal?: () => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onSecretAdminTrigger?: () => void;
 }
 
@@ -27,8 +41,11 @@ export const Header: React.FC<HeaderProps> = ({
   darkMode,
   setDarkMode,
   authUser,
+  isAdmin = false,
   cloudSyncStatus = 'idle',
   onOpenAccountModal,
+  isFullscreen = false,
+  onToggleFullscreen,
   onSecretAdminTrigger,
 }) => {
   const logoClickCountRef = useRef<number>(0);
@@ -52,6 +69,31 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   const isJa = language === AppLanguage.JA;
+  const isVerifiedSignedIn = Boolean(authUser && authUser.emailVerified);
+  const syncLabel =
+    cloudSyncStatus === 'syncing'
+      ? isJa
+        ? '同期中'
+        : 'Syncing'
+      : cloudSyncStatus === 'error'
+        ? isJa
+          ? '同期エラー'
+          : 'Sync error'
+        : isJa
+          ? '同期済み'
+          : 'Synced';
+  const accountAriaLabel = isVerifiedSignedIn
+    ? `${syncLabel}${isAdmin ? (isJa ? '（管理者）' : ' (Admin)') : ''}`
+    : isJa
+      ? 'アカウントと端末同期'
+      : 'Account & Cloud Sync';
+  const accountTitle = authUser?.email
+    ? `${authUser.email} · ${authUser.emailVerified ? syncLabel : isJa ? '未認証' : 'Unverified'}${
+        isAdmin ? (isJa ? ' · 管理者' : ' · Admin') : ''
+      }`
+    : isJa
+      ? 'アカウント登録・ログイン'
+      : 'Sign Up / Sign In';
 
   return (
     <header className="sticky top-2 sm:top-3 z-40 w-full max-w-full px-2 sm:px-6 pointer-events-none flex justify-between items-center gap-1 sm:gap-2">
@@ -75,35 +117,45 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="pointer-events-auto shrink-0 max-w-full">
-        <GlassButtonGroup size="md" material="clear" aria-label="Quick settings" className="shrink-0 max-w-full">
+        <GlassButtonGroup size="md" material="clear" tint={0.86} blur={12} aria-label="Quick settings" className="shrink-0 max-w-full">
           {onOpenAccountModal && (
             <>
               <GlassButtonGroupItem
                 id="header-account-btn"
                 onClick={onOpenAccountModal}
-                aria-label={isJa ? 'アカウントと端末同期' : 'Account & Cloud Sync'}
-                title={
-                  authUser?.email
-                    ? `${authUser.email}`
-                    : isJa
-                      ? 'アカウント登録・ログイン'
-                      : 'Sign Up / Sign In'
-                }
-                className="!h-7 sm:!h-8 !px-1.5 sm:!px-3 !gap-1 sm:!gap-1.5"
+                aria-label={accountAriaLabel}
+                title={accountTitle}
+                className={`!h-7 sm:!h-8 ${
+                  isVerifiedSignedIn
+                    ? '!min-w-7 !px-1.5 sm:!px-2.5 !gap-1'
+                    : '!px-1.5 sm:!px-3 !gap-1 sm:!gap-1.5'
+                }`}
               >
                 {authUser ? (
                   authUser.emailVerified ? (
                     <>
-                      <Cloud
-                        className={`w-3.5 h-3.5 ${
-                          cloudSyncStatus === 'syncing'
-                            ? 'text-[#007AFF] animate-pulse'
-                            : 'text-emerald-500'
-                        }`}
-                      />
-                      <span className="text-[10.5px] sm:text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                        {isJa ? '同期中' : 'Synced'}
-                      </span>
+                      {cloudSyncStatus === 'syncing' ? (
+                        <Cloud
+                          className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#007AFF] dark:text-[#60A5FA] animate-pulse shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : cloudSyncStatus === 'error' ? (
+                        <AlertCircle
+                          className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-500 shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <CheckCircle2
+                          className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500 dark:text-emerald-400 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {isAdmin && (
+                        <ShieldCheck
+                          className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#007AFF] dark:text-[#60A5FA] shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
                     </>
                   ) : (
                     <>
@@ -155,6 +207,41 @@ export const Header: React.FC<HeaderProps> = ({
               <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-700" />
             )}
           </GlassButtonGroupItem>
+
+          {onToggleFullscreen && (
+            <>
+              <GlassButtonGroupSeparator />
+              <GlassButtonGroupItem
+                id="fullscreen-toggle-btn"
+                onClick={onToggleFullscreen}
+                aria-label={
+                  isFullscreen
+                    ? isJa
+                      ? '全画面表示を終了'
+                      : 'Exit Fullscreen'
+                    : isJa
+                      ? '全画面表示'
+                      : 'Enter Fullscreen'
+                }
+                title={
+                  isFullscreen
+                    ? isJa
+                      ? '全画面表示を終了 (Esc)'
+                      : 'Exit Fullscreen (Esc)'
+                    : isJa
+                      ? '全画面表示'
+                      : 'Enter Fullscreen'
+                }
+                className="!h-7 sm:!h-8 !min-w-7 !px-1.5 sm:!px-2.5"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#007AFF] dark:text-[#60A5FA]" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-700 dark:text-slate-200" />
+                )}
+              </GlassButtonGroupItem>
+            </>
+          )}
         </GlassButtonGroup>
       </div>
     </header>

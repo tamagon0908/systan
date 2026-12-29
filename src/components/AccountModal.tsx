@@ -17,6 +17,7 @@ import {
   Send,
   KeyRound,
   Cloud,
+  ShieldCheck,
 } from 'lucide-react';
 import { AppLanguage } from '../types';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -50,6 +51,7 @@ interface AccountModalProps {
   initialMode?: AccountModalInitialMode;
   language: AppLanguage;
   authUser: User | null;
+  isAdmin?: boolean;
   currentNickname: string;
   cloudSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
   lastSyncedAt: string;
@@ -69,6 +71,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   initialMode = 'register',
   language,
   authUser,
+  isAdmin = false,
   currentNickname,
   cloudSyncStatus,
   lastSyncedAt,
@@ -354,9 +357,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                   {isJa ? 'メールアドレス' : 'Email'}
                 </span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  {isJa ? '認証済み' : 'Verified'}
+                <span className="inline-flex items-center gap-2">
+                  {isAdmin && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#007AFF] dark:text-[#60A5FA]">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {isJa ? '管理者' : 'Admin'}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {isJa ? '認証済み' : 'Verified'}
+                  </span>
                 </span>
               </div>
               <p className="text-sm font-bold text-slate-900 dark:text-white break-all">
@@ -389,11 +400,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               )}
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2">
+            <div className="flex flex-col sm:flex-row gap-2.5">
               <GlassButton
                 id="account-sync-now-btn"
                 type="button"
                 material="tinted"
+                size="lg"
                 disabled={loading || cloudSyncStatus === 'syncing'}
                 onClick={async () => {
                   setLoading(true);
@@ -424,7 +436,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   )
                 }
                 iconPosition="start"
-                className="flex-1 bg-[#007AFF] dark:bg-[#0A84FF] text-white"
+                className="w-full sm:flex-1 bg-[#007AFF] dark:bg-[#0A84FF] text-white"
               >
                 {isJa ? '今すぐ同期' : 'Sync Now'}
               </GlassButton>
@@ -433,10 +445,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 id="account-logout-btn"
                 type="button"
                 material="clear"
+                size="lg"
                 disabled={loading}
                 onClick={handleLogout}
                 icon={<LogOut className="w-4 h-4" />}
                 iconPosition="start"
+                className="w-full sm:w-auto"
               >
                 {isJa ? 'ログアウト' : 'Sign Out'}
               </GlassButton>
@@ -481,16 +495,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 {isJa ? '認証完了を確認' : 'I Verified My Email'}
               </GlassButton>
 
-              <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex flex-col sm:flex-row gap-2.5">
                 <GlassButton
                   id="account-resend-verification-btn"
                   type="button"
                   material="clear"
+                  size="lg"
                   disabled={loading}
                   onClick={handleResendVerification}
-                  icon={<Send className="w-3.5 h-3.5" />}
+                  icon={<Send className="w-4 h-4" />}
                   iconPosition="start"
-                  className="w-full sm:flex-1 whitespace-normal !h-auto min-h-10 py-2"
+                  className="w-full sm:flex-1 whitespace-normal !h-auto min-h-12 py-2"
                 >
                   {isJa ? '確認メールを再送' : 'Resend Email'}
                 </GlassButton>
@@ -499,9 +514,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   id="account-pending-logout-btn"
                   type="button"
                   material="clear"
+                  size="lg"
                   disabled={loading}
                   onClick={handleLogout}
-                  icon={<LogOut className="w-3.5 h-3.5" />}
+                  icon={<LogOut className="w-4 h-4" />}
                   iconPosition="start"
                   className="w-full sm:w-auto"
                 >
@@ -641,9 +657,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               id="account-google-signin-btn"
               type="button"
               material="clear"
+              size="lg"
               disabled={loading}
               onClick={handleGoogleSignIn}
-              className="w-full whitespace-normal !h-auto min-h-10 py-2 text-center leading-snug !px-4"
+              className="w-full whitespace-normal !h-auto min-h-12 py-2 text-center leading-snug !px-4"
             >
               {isJa ? 'Googleアカウントでログイン' : 'Continue with Google'}
             </GlassButton>

@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion, useMotionValue, useTransform, animate } from 'motion/react';
+import { AnimatePresence, motion, useMotionValue, useTransform, animate } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -23,6 +23,7 @@ import { GlassCard } from './liquid-glass/glass-card';
 
 interface FlashcardDeckProps {
   words: Word[];
+  filterKey?: string;
   stats: UserStats;
   globalWordStats?: GlobalWordStatsMap;
   audioSpeed: number;
@@ -53,6 +54,7 @@ function shuffleWords(list: Word[]): Word[] {
 
 export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
   words,
+  filterKey = '',
   stats,
   globalWordStats,
   audioSpeed,
@@ -67,6 +69,7 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
   const [unfavoriteOnKnown, setUnfavoriteOnKnown] = useState<boolean>(false);
   const [rangeStart, setRangeStart] = useState<string>('');
   const [rangeEnd, setRangeEnd] = useState<string>('');
+  const [showMobileRange, setShowMobileRange] = useState<boolean>(false);
   const [deck, setDeck] = useState<Word[]>(() => words);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [isFlipped, setIsFlipped] = useState<boolean>(false);
@@ -77,21 +80,25 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
   const [feedbackLabel, setFeedbackLabel] = useState<{ text: string; tone: 'emerald' | 'amber' } | null>(null);
   const [isAnimatingOut, setIsAnimatingOut] = useState<boolean>(false);
 
-  const dragMovedRef = useRef<boolean>(false);
-  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
-  const activePointerIdRef = useRef<number | null>(null);
+  const cardElRef = useRef<HTMLDivElement | null>(null);
   const isAnimatingOutRef = useRef<boolean>(false);
+  const activeAnimationRef = useRef<ReturnType<typeof animate> | null>(null);
+  const commitFallbackTimerRef = useRef<number | null>(null);
+  const deckVersionRef = useRef<number>(0);
   const feedbackTimerRef = useRef<number | null>(null);
   const flushedOnCompleteRef = useRef<boolean>(false);
+  const commitDecisionRef = useRef<(decision: SwipeDecision) => void>(() => {});
+  const suppressNextClickRef = useRef<boolean>(false);
 
   const favoriteSet = useMemo(() => new Set(stats.favoriteWordIds || []), [stats.favoriteWordIds]);
 
   const x = useMotionValue(0);
+  const y = useMotionValue(0);
   const rotate = useTransform(x, [-240, 0, 240], [-14, 0, 14]);
-  const rightStampOpacity = useTransform(x, [25, 110], [0, 1]);
-  const leftStampOpacity = useTransform(x, [-110, -25], [1, 0]);
-  const cardTintRight = useTransform(x, [0, 120], [0, 0.14]);
-  const cardTintLeft = useTransform(x, [-120, 0], [0.16, 0]);
+  const rightStampOpacity = useTransform(x, [16, 72], [0, 1]);
+  const leftStampOpacity = useTransform(x, [-72, -16], [1, 0]);
+  const cardTintRight = useTransform(x, [0, 96], [0, 0.14]);
+  const cardTintLeft = useTransform(x, [-96, 0], [0.16, 0]);
 
   const showToast = useCallback((text: string, tone: 'emerald' | 'amber') => {
     setFeedbackLabel({ text, tone });
@@ -106,6 +113,11 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
 
   useEffect(() => {
     return () => {
+      activeAnimationRef.current?.stop();
+      activeAnimationRef.current = null;
+      if (commitFallbackTimerRef.current !== null) {
+        window.clearTimeout(commitFallbackTimerRef.current);
+      }
       if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current);
       }
@@ -124,21 +136,32 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
     return words.filter((w) => w.id >= minId && w.id <= maxId);
   }, [words, rangeStart, rangeEnd]);
 
-  // Use a stable signature of word IDs so favorite updates inside the deck NEVER reset progress!
-  const rangedSignature = useMemo(
-    () => `${rangedWords.length}:${rangedWords[0]?.id ?? 0}:${rangedWords[rangedWords.length - 1]?.id ?? 0}`,
-    [rangedWords]
-  );
-
-  const prevSignatureRef = useRef<string>('');
-  const prevShuffleRef = useRef<boolean>(isShuffled);
+  // Rebuild the session deck ONLY when user changes filters, range, or shuffle,
+  // or when hydrating from an initially empty deck. Favorite toggles inside the deck
+  // must NEVER reset currentIndex or history.
+  const deckRebuildKey = `${filterKey}|${isShuffled ? 's' : 'o'}|${rangeStart.trim()}|${rangeEnd.trim()}`;
+  const prevRebuildKeyRef = useRef<string>(deckRebuildKey);
   useEffect(() => {
-    if (prevSignatureRef.current === rangedSignature && prevShuffleRef.current === isShuffled) {
+    const rebuildKeyChanged = prevRebuildKeyRef.current !== deckRebuildKey;
+    const hydratedFromEmpty = deck.length === 0 && rangedWords.length > 0;
+    if (!rebuildKeyChanged && !hydratedFromEmpty) {
       return;
     }
-    prevSignatureRef.current = rangedSignature;
-    prevShuffleRef.current = isShuffled;
-    const nextDeck = isShuffled ? shuffleWords(rangedWords) : rangedWords;
+    prevRebuildKeyRef.current = deckRebuildKey;
+    deckVersionRef.current += 1;
+    activeAnimationRef.current?.stop();
+    activeAnimationRef.current = null;
+    if (commitFallbackTimerRef.current !== null) {
+      window.clearTimeout(commitFallbackTimerRef.current);
+      commitFallbackTimerRef.current = null;
+    }
+    isAnimatingOutRef.current = false;
+    setIsAnimatingOut(false);
+    x.stop();
+    y.stop();
+    x.set(0);
+    y.set(0);
+    const nextDeck = isShuffled ? shuffleWords(rangedWords) : rangedWords.slice();
     setDeck(nextDeck);
     setCurrentIndex(0);
     setIsFlipped(false);
@@ -147,8 +170,7 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
     setUnknownWords([]);
     setAddedFavCount(0);
     flushedOnCompleteRef.current = false;
-    x.set(0);
-  }, [rangedSignature, isShuffled, rangedWords, x]);
+  }, [deckRebuildKey, deck.length, isShuffled, rangedWords, x, y]);
 
   const currentWord = deck[currentIndex] || null;
   const nextWord = deck[currentIndex + 1] || null;
@@ -209,16 +231,37 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
       onTrackWordView?.(word.id);
 
       const exitX = decision === 'known' ? 420 : -420;
-      animate(x, exitX, {
+      const versionAtStart = deckVersionRef.current;
+      let settled = false;
+      const finishAdvance = () => {
+        if (settled) return;
+        settled = true;
+        if (commitFallbackTimerRef.current !== null) {
+          window.clearTimeout(commitFallbackTimerRef.current);
+          commitFallbackTimerRef.current = null;
+        }
+        activeAnimationRef.current = null;
+        if (deckVersionRef.current !== versionAtStart) return;
+        x.stop();
+        y.stop();
+        x.set(0);
+        y.set(0);
+        setCurrentIndex((idx) => idx + 1);
+        setIsFlipped(false);
+        isAnimatingOutRef.current = false;
+        setIsAnimatingOut(false);
+      };
+
+      activeAnimationRef.current?.stop();
+      if (commitFallbackTimerRef.current !== null) {
+        window.clearTimeout(commitFallbackTimerRef.current);
+      }
+      // Guarantee card advancement even if browser throttles animation callbacks
+      commitFallbackTimerRef.current = window.setTimeout(finishAdvance, 320);
+      activeAnimationRef.current = animate(x, exitX, {
         duration: 0.22,
         ease: [0.32, 0.72, 0, 1],
-        onComplete: () => {
-          setCurrentIndex((idx) => idx + 1);
-          setIsFlipped(false);
-          x.set(0);
-          isAnimatingOutRef.current = false;
-          setIsAnimatingOut(false);
-        },
+        onComplete: finishAdvance,
       });
     },
     [
@@ -229,8 +272,11 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
       showToast,
       unfavoriteOnKnown,
       x,
+      y,
     ]
   );
+
+  commitDecisionRef.current = commitDecision;
 
   const handleUndo = useCallback(() => {
     if (isAnimatingOutRef.current || history.length === 0) return;
@@ -248,14 +294,30 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
         onSetFavorite(last.word.id, true);
       }
     }
+    x.stop();
+    y.stop();
+    x.set(0);
+    y.set(0);
     setCurrentIndex((idx) => Math.max(0, idx - 1));
     setIsFlipped(false);
-    x.set(0);
     flushedOnCompleteRef.current = false;
-  }, [history, onSetFavorite, unfavoriteOnKnown, x]);
+  }, [history, onSetFavorite, unfavoriteOnKnown, x, y]);
 
   const restartDeck = useCallback(
     (source: Word[], shuffle: boolean) => {
+      deckVersionRef.current += 1;
+      activeAnimationRef.current?.stop();
+      activeAnimationRef.current = null;
+      if (commitFallbackTimerRef.current !== null) {
+        window.clearTimeout(commitFallbackTimerRef.current);
+        commitFallbackTimerRef.current = null;
+      }
+      isAnimatingOutRef.current = false;
+      setIsAnimatingOut(false);
+      x.stop();
+      y.stop();
+      x.set(0);
+      y.set(0);
       const next = shuffle ? shuffleWords(source) : source.slice();
       setDeck(next);
       setCurrentIndex(0);
@@ -265,9 +327,8 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
       setUnknownWords([]);
       setAddedFavCount(0);
       flushedOnCompleteRef.current = false;
-      x.set(0);
     },
-    [x]
+    [x, y]
   );
 
   // Keyboard shortcuts when card mode is active
@@ -308,64 +369,217 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isActive, currentWord, commitDecision, handleUndo, speakWord]);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isAnimatingOutRef.current || !currentWord) return;
+  // Unified native touch + mouse drag controller so sliding works reliably in
+  // mobile WebViews, Chrome Custom Tabs, iOS Safari, and desktop browsers.
+  const currentWordId = currentWord?.id ?? null;
+  useEffect(() => {
+    const el = cardElRef.current;
+    if (!el || currentWordId === null || isFinished) return;
+
+    let activeTouchId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let moved = false;
+    let isScrollable = false;
+
+    const resetSpring = () => {
+      animate(x, 0, { type: 'spring', stiffness: 420, damping: 32 });
+      animate(y, 0, { type: 'spring', stiffness: 420, damping: 32 });
+    };
+
+    const resolveGesture = (endX: number, endY: number, isCancel: boolean) => {
+      if (isCancel) {
+        resetSpring();
+        return;
+      }
+      const dx = endX - startX;
+      const dy = endY - startY;
+      const elapsed = Math.max(16, performance.now() - startTime);
+      const vx = dx / elapsed;
+
+      const isRightSwipe = dx >= 55 || (dx >= 28 && vx >= 0.25);
+      const isLeftSwipe = dx <= -55 || (dx <= -28 && vx <= -0.25);
+      const isVerticalFlip =
+        !isScrollable && Math.abs(dy) >= 44 && Math.abs(dy) > Math.abs(dx) * 1.25;
+
+      if (isRightSwipe && Math.abs(dx) >= Math.abs(dy) * 0.55) {
+        suppressNextClickRef.current = true;
+        y.set(0);
+        commitDecisionRef.current('known');
+        return;
+      }
+      if (isLeftSwipe && Math.abs(dx) >= Math.abs(dy) * 0.55) {
+        suppressNextClickRef.current = true;
+        y.set(0);
+        commitDecisionRef.current('unknown');
+        return;
+      }
+
+      resetSpring();
+
+      if (isVerticalFlip || !moved) {
+        suppressNextClickRef.current = true;
+        setIsFlipped((prev) => !prev);
+      }
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (isAnimatingOutRef.current) return;
+      if (e.touches.length > 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button')) return;
+
+      const touch = e.touches[0];
+      if (!touch) return;
+
+      x.stop();
+      y.stop();
+
+      const scrollContainer = target?.closest('[data-flashcard-scroll]') as HTMLElement | null;
+      isScrollable = Boolean(
+        scrollContainer && scrollContainer.scrollHeight > scrollContainer.clientHeight + 4
+      );
+
+      activeTouchId = touch.identifier;
+      startX = touch.clientX;
+      startY = touch.clientY;
+      startTime = performance.now();
+      moved = false;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (activeTouchId === null) return;
+      const touch = Array.from(e.touches).find((t) => t.identifier === activeTouchId);
+      if (!touch) return;
+
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+        moved = true;
+      }
+
+      const horizontalIntent = Math.abs(dx) >= Math.abs(dy) * 0.55 || Math.abs(dx) > 10;
+      if (horizontalIntent || !isScrollable) {
+        if (e.cancelable) e.preventDefault();
+      }
+
+      if (horizontalIntent) {
+        x.set(dx);
+        y.set(dy * 0.14);
+      } else if (!isScrollable) {
+        x.set(dx * 0.25);
+        y.set(Math.max(-48, Math.min(48, dy * 0.45)));
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (activeTouchId === null) return;
+      const touch = Array.from(e.changedTouches).find((t) => t.identifier === activeTouchId);
+      if (!touch) return;
+      activeTouchId = null;
+      resolveGesture(touch.clientX, touch.clientY, false);
+    };
+
+    const onTouchCancel = () => {
+      if (activeTouchId === null) return;
+      activeTouchId = null;
+      resolveGesture(startX, startY, true);
+    };
+
+    let activePointerId: number | null = null;
+
+    const onWindowPointerMove = (e: PointerEvent) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+        moved = true;
+      }
+      if (Math.abs(dx) >= Math.abs(dy) * 0.55 || Math.abs(dx) > 10) {
+        x.set(dx);
+        y.set(dy * 0.14);
+      } else if (!isScrollable) {
+        x.set(dx * 0.25);
+        y.set(Math.max(-48, Math.min(48, dy * 0.45)));
+      }
+    };
+
+    const cleanupWindowPointer = () => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointercancel', onWindowPointerCancel);
+    };
+
+    const onWindowPointerUp = (e: PointerEvent) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      cleanupWindowPointer();
+      resolveGesture(e.clientX, e.clientY, false);
+    };
+
+    const onWindowPointerCancel = (e: PointerEvent) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      cleanupWindowPointer();
+      resolveGesture(startX, startY, true);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      // Touch is handled directly by non-passive touch listeners above
+      if (e.pointerType === 'touch') return;
+      if (e.button !== 0 || isAnimatingOutRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button')) return;
+
+      x.stop();
+      y.stop();
+
+      const scrollContainer = target?.closest('[data-flashcard-scroll]') as HTMLElement | null;
+      isScrollable = Boolean(
+        scrollContainer && scrollContainer.scrollHeight > scrollContainer.clientHeight + 4
+      );
+
+      activePointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      startTime = performance.now();
+      moved = false;
+
+      window.addEventListener('pointermove', onWindowPointerMove);
+      window.addEventListener('pointerup', onWindowPointerUp);
+      window.addEventListener('pointercancel', onWindowPointerCancel);
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    el.addEventListener('pointerdown', onPointerDown);
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
+      el.removeEventListener('pointerdown', onPointerDown);
+      cleanupWindowPointer();
+    };
+  }, [currentWordId, currentIndex, isFinished, x, y]);
+
+  const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement)?.closest('button')) return;
-    activePointerIdRef.current = e.pointerId;
-    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
-    dragMovedRef.current = false;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore pointer capture issues
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (activePointerIdRef.current !== e.pointerId || !pointerDownPosRef.current) return;
-    const dx = e.clientX - pointerDownPosRef.current.x;
-    const dy = e.clientY - pointerDownPosRef.current.y;
-    if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
-      dragMovedRef.current = true;
-    }
-    if (Math.abs(dx) >= Math.abs(dy) * 0.7 || Math.abs(dx) > 12) {
-      x.set(dx);
-    }
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (activePointerIdRef.current !== e.pointerId) return;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // Ignore
-    }
-    const dx = x.get();
-    activePointerIdRef.current = null;
-    pointerDownPosRef.current = null;
-
-    if (dx > 85) {
-      commitDecision('known');
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
       return;
     }
-    if (dx < -85) {
-      commitDecision('unknown');
-      return;
-    }
-    animate(x, 0, { type: 'spring', stiffness: 420, damping: 32 });
-    if (!dragMovedRef.current) {
+    if (!isAnimatingOutRef.current) {
       setIsFlipped((prev) => !prev);
     }
   };
 
-  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (activePointerIdRef.current !== e.pointerId) return;
-    activePointerIdRef.current = null;
-    pointerDownPosRef.current = null;
-    animate(x, 0, { type: 'spring', stiffness: 420, damping: 32 });
-  };
-
-  if (words.length === 0) {
+  if (deck.length === 0 && words.length === 0) {
     return (
       <GlassCard className="max-w-xl mx-auto text-center py-10 px-5 space-y-3">
         <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
@@ -396,11 +610,13 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
       : undefined;
   const currentIsFavorited = currentWord ? favoriteSet.has(currentWord.id) : false;
 
+  const hasActiveRange = Boolean(rangeStart.trim() || rangeEnd.trim());
+
   return (
-    <div className="max-w-2xl mx-auto space-y-3 select-none">
-      {/* Compact Deck Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
+    <div className="max-w-2xl mx-auto space-y-2 sm:space-y-3 select-none">
+      {/* Compact Deck Toolbar (single row on mobile to avoid scrolling) */}
+      <div className="flex items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
+        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto [scrollbar-width:none] min-w-0">
           <button
             type="button"
             id="flashcard-direction-toggle"
@@ -408,7 +624,7 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
               setDirection((d) => (d === 'en_to_ja' ? 'ja_to_en' : 'en_to_ja'));
               setIsFlipped(false);
             }}
-            className="px-2.5 py-1.5 rounded-lg bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 font-bold text-slate-800 dark:text-slate-100 hover:border-[#007AFF]/50 transition-colors cursor-pointer whitespace-nowrap"
+            className="px-2 sm:px-2.5 py-1.5 rounded-lg bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 font-bold text-slate-800 dark:text-slate-100 hover:border-[#007AFF]/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             {direction === 'en_to_ja' ? '英 → 日' : '日 → 英'}
           </button>
@@ -417,33 +633,48 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
             type="button"
             id="flashcard-shuffle-toggle"
             onClick={() => setIsShuffled((prev) => !prev)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               isShuffled
                 ? 'bg-[#007AFF] text-white border-[#007AFF]'
                 : 'bg-white/75 dark:bg-white/10 border-black/10 dark:border-white/15 text-slate-700 dark:text-slate-200 hover:border-[#007AFF]/50'
             }`}
           >
-            <Shuffle className="w-3.5 h-3.5" />
-            シャッフル
+            <Shuffle className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+            <span className="hidden sm:inline">シャッフル</span>
+            <span className="sm:hidden">ランダム</span>
           </button>
 
           <button
             type="button"
             id="flashcard-unfav-on-known-toggle"
             onClick={() => setUnfavoriteOnKnown((prev) => !prev)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               unfavoriteOnKnown
                 ? 'bg-emerald-500 text-white border-emerald-500'
                 : 'bg-white/75 dark:bg-white/10 border-black/10 dark:border-white/15 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50'
             }`}
             title="「わかる」にしたときにお気に入り登録を解除します"
           >
-            <Star className={`w-3.5 h-3.5 ${unfavoriteOnKnown ? 'fill-white' : 'text-amber-500'}`} />
+            <Star className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 ${unfavoriteOnKnown ? 'fill-white' : 'text-amber-500'}`} />
             わかるで解除
+          </button>
+
+          <button
+            type="button"
+            id="flashcard-mobile-range-toggle"
+            onClick={() => setShowMobileRange((prev) => !prev)}
+            className={`sm:hidden inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+              hasActiveRange || showMobileRange
+                ? 'bg-[#007AFF]/12 text-[#007AFF] dark:text-[#60A5FA] border-[#007AFF]/40'
+                : 'bg-white/75 dark:bg-white/10 border-black/10 dark:border-white/15 text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            番号{hasActiveRange ? '●' : ''}
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 tabular-nums">
+        {/* Desktop inline number range */}
+        <div className="hidden sm:flex items-center gap-1.5 tabular-nums shrink-0">
           <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">番号</span>
           <input
             type="number"
@@ -468,6 +699,46 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
           />
         </div>
       </div>
+
+      {/* Expandable mobile number range */}
+      {showMobileRange && (
+        <div className="flex sm:hidden items-center gap-1.5 text-xs tabular-nums">
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">番号</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            placeholder="開始"
+            value={rangeStart}
+            onChange={(e) => setRangeStart(e.target.value)}
+            className="w-20 px-2 py-1 rounded-lg bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-[#007AFF]"
+            aria-label="開始番号"
+          />
+          <span className="text-slate-400">〜</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            placeholder="終了"
+            value={rangeEnd}
+            onChange={(e) => setRangeEnd(e.target.value)}
+            className="w-20 px-2 py-1 rounded-lg bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-[#007AFF]"
+            aria-label="終了番号"
+          />
+          {hasActiveRange && (
+            <button
+              type="button"
+              onClick={() => {
+                setRangeStart('');
+                setRangeEnd('');
+              }}
+              className="ml-auto text-[11px] font-bold text-[#007AFF] dark:text-[#60A5FA] cursor-pointer"
+            >
+              クリア
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Slim Progress Row (unboxed metadata) */}
       <div className="space-y-1">
@@ -502,7 +773,7 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
       </div>
 
       {/* Main Card Area / Summary */}
-      {rangedWords.length === 0 ? (
+      {deck.length === 0 && rangedWords.length === 0 ? (
         <GlassCard className="text-center py-10 px-5 space-y-3">
           <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
             指定した番号範囲に一致する単語がありません。
@@ -566,16 +837,18 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
                 わからない{unknownWords.length}語をもう一度
               </GlassButton>
             )}
-            <GlassButton
-              id="flashcard-restart-shuffled-btn"
-              size="md"
-              material="clear"
-              onClick={() => restartDeck(rangedWords, true)}
-              icon={<Shuffle className="w-4 h-4" />}
-              iconPosition="start"
-            >
-              シャッフルでやり直す
-            </GlassButton>
+            {rangedWords.length > 0 && (
+              <GlassButton
+                id="flashcard-restart-shuffled-btn"
+                size="md"
+                material="clear"
+                onClick={() => restartDeck(rangedWords, true)}
+                icon={<Shuffle className="w-4 h-4" />}
+                iconPosition="start"
+              >
+                シャッフルでやり直す
+              </GlassButton>
+            )}
             <GlassButton
               id="flashcard-back-to-list-btn"
               size="md"
@@ -592,26 +865,28 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
           </div>
         </GlassCard>
       ) : (
-        <div className="space-y-3">
-          {/* Card Stack */}
-          <div className="relative h-[260px] sm:h-[290px] w-full flex items-center justify-center">
+        <div className="space-y-2 sm:space-y-3">
+          {/* Card Stack sized dynamically to fit mobile viewports without scrolling */}
+          <div className="relative h-[clamp(210px,calc(100dvh-295px),340px)] sm:h-[290px] w-full flex items-center justify-center">
             {nextWord && (
               <div
                 aria-hidden="true"
-                className="absolute inset-x-3 top-2.5 bottom-0 rounded-[28px] bg-white/45 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/10 scale-[0.96] pointer-events-none"
+                className="absolute inset-x-3 top-2 bottom-0 rounded-[26px] sm:rounded-[28px] bg-white/45 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/10 scale-[0.96] pointer-events-none"
               />
             )}
 
             {currentWord && (
               <motion.div
-                key={currentWord.id}
+                ref={cardElRef}
+                key={`${currentWord.id}-${currentIndex}`}
                 id={`flashcard-active-${currentWord.id}`}
-                style={{ x, rotate, touchAction: 'pan-y' }}
-                onPointerDown={handlePointerDown}
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerUp}
-                onPointerCancel={handlePointerCancel}
-                className="relative z-10 w-full h-full rounded-[28px] backdrop-blur-xl bg-white/88 dark:bg-slate-900/75 border border-black/10 dark:border-white/15 shadow-lg cursor-grab active:cursor-grabbing overflow-hidden flex flex-col justify-between p-5 sm:p-6"
+                initial={{ opacity: 0.78, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                style={{ x, y, rotate, touchAction: 'none' }}
+                onDragStart={(e) => e.preventDefault()}
+                onClick={handleCardClick}
+                className="relative z-10 w-full h-full rounded-[26px] sm:rounded-[28px] backdrop-blur-xl bg-white/94 dark:bg-slate-900/92 border border-black/10 dark:border-white/15 shadow-lg cursor-grab active:cursor-grabbing overflow-hidden flex flex-col justify-between p-4 sm:p-6 select-none"
               >
                 {/* Subtle swipe tint overlays */}
                 <motion.div
@@ -698,38 +973,58 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
                 </div>
 
                 {/* Center Prompt / Answer */}
-                <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center gap-2.5 px-1">
-                  {!isFlipped ? (
-                    <>
-                      <p className="text-3xl sm:text-4xl font-black tracking-tight text-slate-900 dark:text-white break-words max-w-full">
-                        {direction === 'en_to_ja' ? currentWord.word : currentWord.meaning}
-                      </p>
-                      <p className="text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                        タップして意味を表示
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-lg sm:text-xl font-bold text-slate-500 dark:text-slate-400 break-words max-w-full">
-                        {direction === 'en_to_ja' ? currentWord.word : currentWord.meaning}
-                      </p>
-                      <p className="text-2xl sm:text-3xl font-black text-[#007AFF] dark:text-[#60A5FA] break-words max-w-full">
-                        {direction === 'en_to_ja' ? currentWord.meaning : currentWord.word}
-                      </p>
-                      {currentWord.example && (
-                        <div className="mt-1 pt-2 border-t border-slate-900/8 dark:border-white/10 max-w-md space-y-0.5">
-                          <p className="text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 leading-snug">
-                            {currentWord.example}
-                          </p>
-                          {currentWord.exampleTranslation && (
-                            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 leading-snug">
-                              {currentWord.exampleTranslation}
+                <div
+                  data-flashcard-scroll=""
+                  style={{ touchAction: isFlipped ? 'pan-y' : 'none' }}
+                  className="relative z-10 flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center text-center gap-1.5 sm:gap-2.5 px-1"
+                >
+                  <AnimatePresence mode="wait" initial={false}>
+                    {!isFlipped ? (
+                      <motion.div
+                        key="front"
+                        initial={{ opacity: 0, scale: 0.96, y: 6 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.96, y: -6 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex flex-col items-center gap-1.5 sm:gap-2.5 max-w-full"
+                      >
+                        <p className="text-2xl sm:text-4xl font-black tracking-tight text-slate-900 dark:text-white break-words max-w-full">
+                          {direction === 'en_to_ja' ? currentWord.word : currentWord.meaning}
+                        </p>
+                        <p className="text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                          タップ・上下スライドでめくる
+                        </p>
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key="back"
+                        initial={{ opacity: 0, scale: 0.96, y: 6 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.96, y: -6 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex flex-col items-center gap-1.5 sm:gap-2 max-w-full"
+                      >
+                        <p className="text-base sm:text-xl font-bold text-slate-500 dark:text-slate-400 break-words max-w-full">
+                          {direction === 'en_to_ja' ? currentWord.word : currentWord.meaning}
+                        </p>
+                        <p className="text-xl sm:text-3xl font-black text-[#007AFF] dark:text-[#60A5FA] break-words max-w-full">
+                          {direction === 'en_to_ja' ? currentWord.meaning : currentWord.word}
+                        </p>
+                        {currentWord.example && (
+                          <div className="mt-1 pt-1.5 sm:pt-2 border-t border-slate-900/8 dark:border-white/10 max-w-md space-y-0.5">
+                            <p className="text-[11.5px] sm:text-sm font-medium text-slate-700 dark:text-slate-200 leading-snug">
+                              {currentWord.example}
                             </p>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
+                            {currentWord.exampleTranslation && (
+                              <p className="text-[10.5px] sm:text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                                {currentWord.exampleTranslation}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 {/* Subtle Bottom Gesture Hint */}
@@ -748,13 +1043,13 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
           </div>
 
           {/* Primary Swipe Buttons Row */}
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 sm:gap-3 pt-0.5">
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3 pt-0.5">
             <button
               type="button"
               id="flashcard-unknown-btn"
               disabled={isAnimatingOut}
               onClick={() => commitDecision('unknown')}
-              className="min-h-12 sm:min-h-13 px-3 sm:px-4 rounded-2xl bg-amber-500/14 hover:bg-amber-500/22 active:scale-[0.98] border border-amber-500/35 text-amber-700 dark:text-amber-300 font-extrabold text-sm sm:text-base flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer disabled:opacity-50"
+              className="min-h-11 sm:min-h-13 px-3 sm:px-4 rounded-2xl bg-amber-500/14 hover:bg-amber-500/22 active:scale-[0.98] border border-amber-500/35 text-amber-700 dark:text-amber-300 font-extrabold text-sm sm:text-base flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer disabled:opacity-50"
             >
               <X className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5] shrink-0" />
               <span className="truncate">わからない</span>
@@ -766,7 +1061,7 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
               id="flashcard-undo-btn"
               disabled={history.length === 0 || isAnimatingOut}
               onClick={handleUndo}
-              className="h-12 w-12 sm:h-13 sm:w-13 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 border border-black/10 dark:border-white/15 text-slate-600 dark:text-slate-200 flex items-center justify-center transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+              className="h-11 w-11 sm:h-13 sm:w-13 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 border border-black/10 dark:border-white/15 text-slate-600 dark:text-slate-200 flex items-center justify-center transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
               aria-label="1つ戻す"
               title="1つ戻す (Z)"
             >
@@ -778,7 +1073,7 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
               id="flashcard-known-btn"
               disabled={isAnimatingOut}
               onClick={() => commitDecision('known')}
-              className="min-h-12 sm:min-h-13 px-3 sm:px-4 rounded-2xl bg-emerald-500/14 hover:bg-emerald-500/22 active:scale-[0.98] border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 font-extrabold text-sm sm:text-base flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer disabled:opacity-50"
+              className="min-h-11 sm:min-h-13 px-3 sm:px-4 rounded-2xl bg-emerald-500/14 hover:bg-emerald-500/22 active:scale-[0.98] border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 font-extrabold text-sm sm:text-base flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer disabled:opacity-50"
             >
               <Check className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5] shrink-0" />
               <span className="truncate">わかる</span>

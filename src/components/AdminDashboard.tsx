@@ -55,7 +55,11 @@ import {
 import type { User } from 'firebase/auth';
 import { BarChart3 } from 'lucide-react';
 import type { GlobalWordStatsMap } from '../types';
-import { rebuildGlobalWordStatsFromAllBackups } from '../lib/firebase';
+import {
+  fetchAllRegisteredUsersForAdmin,
+  rebuildGlobalWordStatsFromAllBackups,
+  type AdminCloudUserSnapshot,
+} from '../lib/firebase';
 import { isVerifiedAdminUser } from '../lib/communitySync';
 
 interface AdminDashboardProps {
@@ -69,7 +73,7 @@ interface AdminDashboardProps {
 }
 
 type AdminSection = 'users' | 'feedback' | 'sharedBooks' | 'banned';
-type AdminSortKey = 'accuracy' | 'lastQuizAt' | 'bestScore' | 'answers' | 'xp';
+type AdminSortKey = 'updatedAt' | 'lastQuizAt' | 'accuracy' | 'bestScore' | 'answers' | 'xp';
 type FeedbackFilter = 'pending' | 'approved' | 'rejected' | 'all';
 
 const POS_CHOICES = ['名詞', '動詞', '形容詞', '副詞', 'その他'] as const;
@@ -192,8 +196,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
+  const [cloudUsers, setCloudUsers] = useState<AdminCloudUserSnapshot[]>([]);
+  const [cloudUsersLoaded, setCloudUsersLoaded] = useState<boolean>(false);
+  const [cloudUsersNotice, setCloudUsersNotice] = useState<string>('');
   const [search, setSearch] = useState<string>('');
-  const [sortKey, setSortKey] = useState<AdminSortKey>('lastQuizAt');
+  const [sortKey, setSortKey] = useState<AdminSortKey>('updatedAt');
   const [expandedUid, setExpandedUid] = useState<string | null>(null);
 
   // Feedback management state
@@ -224,8 +231,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const fetchAll = async () => {
     setLoading(true);
     setError('');
+    setCloudUsersNotice('');
     try {
-      const [overviewRes, feedbackRes, sharedBooksRes] = await Promise.all([
+      const canLoadAllTimeCloud = Boolean(authUser && isVerifiedAdminUser(authUser));
+      const cloudPromise = canLoadAllTimeCloud
+        ? fetchAllRegisteredUsersForAdmin(authUser!).catch((err) => {
+            console.warn('Could not load all-time Firestore users:', err);
+            return null;
+          })
+        : Promise.resolve(null);
+
+      const [overviewRes, feedbackRes, sharedBooksRes, fetchedCloudUsers] = await Promise.all([
         fetch('/api/admin/overview', {
           headers: { Authorization: `Bearer ${token}` },
         }),
@@ -235,6 +251,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         fetch('/api/shared-wordbooks', {
           headers: { Authorization: `Bearer ${token}` },
         }),
+        cloudPromise,
       ]);
 
       if (overviewRes.status === 401 || feedbackRes.status === 401) {
@@ -247,6 +264,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       const overviewData = (await overviewRes.json()) as AdminOverviewResponse;
       setOverview(overviewData);
+
+      if (Array.isArray(fetchedCloudUsers)) {
+        setCloudUsers(fetchedCloudUsers);
+        setCloudUsersLoaded(true);
+      } else {
+        setCloudUsersLoaded(false);
+        if (!canLoadAllTimeCloud) {
+          setCloudUsersNotice(
+            '全期間の登録ユーザーを取得するには、管理者アカウントでGoogle/メールログインしてください。'
+          );
+        } else {
+          setCloudUsersNotice(
+            'Firestoreからの全期間ユーザー取得に失敗しました（サーバーキャッシュのみ表示中）。'
+          );
+        }
+      }
 
       if (feedbackRes.ok) {
         const fbData = (await feedbackRes.json()) as AdminFeedbackResponse;
@@ -319,7 +352,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   useEffect(() => {
     void fetchAll();
-  }, [token]);
+  }, [token, authUser?.uid]);
 
   const pendingCount = useMemo(
     () => reports.filter((r) => r.status === 'pending').length,
@@ -647,22 +680,236 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const mergedOverview = useMemo<AdminOverviewResponse | null>(() => {
+    if (!overview && cloudUsers.length === 0) return null;
+
+    const toPct = (c: number, t: number) => (t > 0 ? Math.round((c / t) * 100) : 0);
+    const latestIso = (a: string, b: string) => {
+      if (!a) return b;
+      if (!b) return a;
+      return b.localeCompare(a) > 0 ? b : a;
+    };
+    const earliestIso = (a: string, b: string) => {
+      if (!a) return b;
+      if (!b) return a;
+      return b.localeCompare(a) < 0 ? b : a;
+    };
+    const cleanName = (val: string | undefined) => {
+      const trimmed = (val || '').trim();
+      if (!trimmed || trimmed === 'Learner') return '';
+      return trimmed;
+    };
+
+    // Fallback names/emails collected from admin feedback reports
+    const identityByUid = new Map<string, { displayName: string; email: string }>();
+    for (const r of reports) {
+      if (!r.reporterUid) continue;
+      const prev = identityByUid.get(r.reporterUid) || { displayName: '', email: '' };
+      identityByUid.set(r.reporterUid, {
+        displayName: prev.displayName || cleanName(r.reporterName),
+        email: prev.email || (r.reporterEmail || '').trim(),
+      });
+    }
+
+    const byUid = new Map<string, AdminUserRecord>();
+
+    for (const srv of overview?.users || []) {
+      const extra = identityByUid.get(srv.uid);
+      const email = srv.email || extra?.email || '';
+      const displayName =
+        cleanName(srv.displayName) ||
+        extra?.displayName ||
+        (email ? email.split('@')[0] : '') ||
+        `ユーザー (${srv.uid.slice(0, 6)})`;
+      byUid.set(srv.uid, {
+        ...srv,
+        displayName,
+        email,
+      });
+    }
+
+    for (const cu of cloudUsers) {
+      const existing = byUid.get(cu.uid);
+      const extra = identityByUid.get(cu.uid);
+      if (!existing) {
+        const email = extra?.email || '';
+        const displayName =
+          cleanName(cu.displayName) ||
+          extra?.displayName ||
+          (email ? email.split('@')[0] : '') ||
+          `ユーザー (${cu.uid.slice(0, 6)})`;
+        const isBanned =
+          bannedLookup.uids.has(cu.uid) ||
+          (email ? bannedLookup.emails.has(email.trim().toLowerCase()) : false);
+        const banRec = bannedAccounts.find(
+          (rec) =>
+            rec.uid === cu.uid ||
+            (email && rec.email && rec.email.trim().toLowerCase() === email.trim().toLowerCase())
+        );
+
+        byUid.set(cu.uid, {
+          uid: cu.uid,
+          displayName,
+          email,
+          photoURL: cu.photoURL || '',
+          cumulativeAccuracy: toPct(cu.correctAnswersCount, cu.totalAnswersCount),
+          correctAnswersCount: cu.correctAnswersCount,
+          incorrectAnswersCount: Math.max(0, cu.totalAnswersCount - cu.correctAnswersCount),
+          totalAnswersCount: cu.totalAnswersCount,
+          jpToEnCorrect: cu.jpToEnCorrect,
+          jpToEnTotal: cu.jpToEnTotal,
+          jpToEnAccuracy: toPct(cu.jpToEnCorrect, cu.jpToEnTotal),
+          enToJpCorrect: cu.enToJpCorrect,
+          enToJpTotal: cu.enToJpTotal,
+          enToJpAccuracy: toPct(cu.enToJpCorrect, cu.enToJpTotal),
+          bestSprintScore: cu.bestSprintScore,
+          sprintLastScore: cu.sprintLastScore,
+          sprintRunsCount: cu.sprintRunsCount,
+          sprintCorrectTotal: cu.sprintCorrectTotal,
+          sprintAnswersTotal: cu.sprintAnswersTotal,
+          sprintAccuracy: toPct(cu.sprintCorrectTotal, cu.sprintAnswersTotal),
+          solvedQuizzesCount: cu.solvedQuizzesCount,
+          viewedWordsCount: cu.viewedWordsCount,
+          masteredCount: cu.masteredCount,
+          favoriteCount: cu.favoriteCount,
+          weakWordsCount: cu.weakWordsCount,
+          pointsXP: cu.pointsXP,
+          streakDays: cu.streakDays,
+          lastStudyDate: cu.lastStudyDate,
+          firstSeenAt: cu.createdAt || cu.updatedAt,
+          lastQuizAt: '',
+          totalQuizSeconds: 0,
+          updatedAt: cu.updatedAt || cu.createdAt,
+          quizLogs: [],
+          banned: isBanned,
+          banReason: banRec?.reason || '',
+          bannedAt: banRec?.bannedAt || '',
+        });
+      } else {
+        const useCloudTotals = cu.totalAnswersCount > existing.totalAnswersCount;
+        const totalAnswersCount = useCloudTotals ? cu.totalAnswersCount : existing.totalAnswersCount;
+        const correctAnswersCount = useCloudTotals
+          ? cu.correctAnswersCount
+          : existing.correctAnswersCount;
+        const useCloudJp = cu.jpToEnTotal > existing.jpToEnTotal;
+        const jpToEnTotal = useCloudJp ? cu.jpToEnTotal : existing.jpToEnTotal;
+        const jpToEnCorrect = useCloudJp ? cu.jpToEnCorrect : existing.jpToEnCorrect;
+        const useCloudEn = cu.enToJpTotal > existing.enToJpTotal;
+        const enToJpTotal = useCloudEn ? cu.enToJpTotal : existing.enToJpTotal;
+        const enToJpCorrect = useCloudEn ? cu.enToJpCorrect : existing.enToJpCorrect;
+        const useCloudSprint = cu.sprintAnswersTotal > existing.sprintAnswersTotal;
+        const sprintAnswersTotal = useCloudSprint
+          ? cu.sprintAnswersTotal
+          : existing.sprintAnswersTotal;
+        const sprintCorrectTotal = useCloudSprint
+          ? cu.sprintCorrectTotal
+          : existing.sprintCorrectTotal;
+        const email = existing.email || extra?.email || '';
+        const resolvedName =
+          cleanName(existing.displayName) ||
+          cleanName(cu.displayName) ||
+          extra?.displayName ||
+          (email ? email.split('@')[0] : '') ||
+          `ユーザー (${cu.uid.slice(0, 6)})`;
+
+        byUid.set(cu.uid, {
+          ...existing,
+          displayName: resolvedName,
+          email,
+          photoURL: existing.photoURL || cu.photoURL || '',
+          totalAnswersCount,
+          correctAnswersCount,
+          incorrectAnswersCount: Math.max(0, totalAnswersCount - correctAnswersCount),
+          cumulativeAccuracy: toPct(correctAnswersCount, totalAnswersCount),
+          jpToEnCorrect,
+          jpToEnTotal,
+          jpToEnAccuracy: toPct(jpToEnCorrect, jpToEnTotal),
+          enToJpCorrect,
+          enToJpTotal,
+          enToJpAccuracy: toPct(enToJpCorrect, enToJpTotal),
+          bestSprintScore: Math.max(existing.bestSprintScore, cu.bestSprintScore),
+          sprintLastScore: existing.sprintLastScore || cu.sprintLastScore,
+          sprintRunsCount: Math.max(existing.sprintRunsCount, cu.sprintRunsCount),
+          sprintCorrectTotal,
+          sprintAnswersTotal,
+          sprintAccuracy: toPct(sprintCorrectTotal, sprintAnswersTotal),
+          solvedQuizzesCount: Math.max(existing.solvedQuizzesCount, cu.solvedQuizzesCount),
+          viewedWordsCount: Math.max(existing.viewedWordsCount, cu.viewedWordsCount),
+          masteredCount: Math.max(existing.masteredCount, cu.masteredCount),
+          favoriteCount: Math.max(existing.favoriteCount, cu.favoriteCount),
+          weakWordsCount: Math.max(existing.weakWordsCount, cu.weakWordsCount),
+          pointsXP: Math.max(existing.pointsXP, cu.pointsXP),
+          streakDays: Math.max(existing.streakDays, cu.streakDays),
+          lastStudyDate:
+            cu.lastStudyDate && (!existing.lastStudyDate || cu.lastStudyDate > existing.lastStudyDate)
+              ? cu.lastStudyDate
+              : existing.lastStudyDate,
+          firstSeenAt: earliestIso(existing.firstSeenAt, cu.createdAt),
+          updatedAt: latestIso(existing.updatedAt, cu.updatedAt),
+        });
+      }
+    }
+
+    const usersList = Array.from(byUid.values());
+    let totalAnswers = 0;
+    let totalCorrect = 0;
+    let topSprintScore = 0;
+    let totalSprintRuns = 0;
+    let totalXP = 0;
+    let totalMasteredWords = 0;
+    let totalQuizSeconds = 0;
+
+    for (const u of usersList) {
+      totalAnswers += u.totalAnswersCount;
+      totalCorrect += u.correctAnswersCount;
+      if (u.bestSprintScore > topSprintScore) topSprintScore = u.bestSprintScore;
+      totalSprintRuns += u.sprintRunsCount;
+      totalXP += u.pointsXP;
+      totalMasteredWords += u.masteredCount;
+      totalQuizSeconds += u.totalQuizSeconds || 0;
+    }
+
+    return {
+      summary: {
+        totalUsers: usersList.length,
+        totalAnswers,
+        totalCorrect,
+        globalAccuracy: toPct(totalCorrect, totalAnswers),
+        topSprintScore,
+        totalSprintRuns,
+        totalXP,
+        totalMasteredWords,
+        totalQuizSeconds,
+        pendingFeedbackCount: overview?.summary.pendingFeedbackCount ?? pendingCount,
+        bannedUsersCount: bannedAccounts.length,
+      },
+      users: usersList,
+      recentSprintRuns: overview?.recentSprintRuns || [],
+      bannedAccounts,
+    };
+  }, [overview, cloudUsers, reports, sharedBooks, bannedAccounts, bannedLookup, pendingCount]);
+
   const filteredUsers = useMemo(() => {
-    if (!overview) return [];
+    if (!mergedOverview) return [];
     const q = search.trim().toLowerCase();
     const list = q
-      ? overview.users.filter(
+      ? mergedOverview.users.filter(
           (u) =>
             u.displayName.toLowerCase().includes(q) ||
             u.email.toLowerCase().includes(q) ||
             u.uid.toLowerCase().includes(q)
         )
-      : [...overview.users];
+      : [...mergedOverview.users];
 
     list.sort((a, b) => {
+      if (sortKey === 'updatedAt') {
+        const at = a.updatedAt || a.lastQuizAt || a.firstSeenAt || '';
+        const bt = b.updatedAt || b.lastQuizAt || b.firstSeenAt || '';
+        return bt.localeCompare(at);
+      }
       if (sortKey === 'lastQuizAt') {
-        const at = a.lastQuizAt || a.updatedAt || '';
-        const bt = b.lastQuizAt || b.updatedAt || '';
+        const at = a.lastQuizAt || a.lastStudyDate || a.updatedAt || '';
+        const bt = b.lastQuizAt || b.lastStudyDate || b.updatedAt || '';
         return bt.localeCompare(at);
       }
       if (sortKey === 'accuracy') {
@@ -681,7 +928,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return b.pointsXP - a.pointsXP;
     });
     return list;
-  }, [overview, search, sortKey]);
+  }, [mergedOverview, search, sortKey]);
 
   const renderUserDetail = (u: AdminUserRecord) => {
     const isBanBusy = banProcessingKey === u.uid || (u.email && banProcessingKey === u.email);
@@ -774,27 +1021,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </span>
           </div>
           <div>
-            <span className="text-slate-500 dark:text-slate-400 block">最終クイズ挑戦日時</span>
+            <span className="text-slate-500 dark:text-slate-400 block">最終同期日時</span>
             <span className="font-bold text-slate-900 dark:text-white">
-              {formatDateTime(u.lastQuizAt)}
+              {formatDateTime(u.updatedAt)}
             </span>
           </div>
           <div>
-            <span className="text-slate-500 dark:text-slate-400 block">累計クイズ実施時間</span>
-            <span className="font-bold text-slate-900 dark:text-white">
-              {formatDuration(u.totalQuizSeconds)}
+            <span className="text-slate-500 dark:text-slate-400 block">初回登録・同期</span>
+            <span className="font-bold text-slate-700 dark:text-slate-300">
+              {formatDateTime(u.firstSeenAt)}
+            </span>
+          </div>
+          <div>
+            <span className="text-slate-500 dark:text-slate-400 block">最終クイズ / 学習日</span>
+            <span className="font-bold text-slate-700 dark:text-slate-300">
+              {u.lastQuizAt ? formatDateTime(u.lastQuizAt) : u.lastStudyDate || '記録なし'}
             </span>
           </div>
           <div>
             <span className="text-slate-500 dark:text-slate-400 block">習得 / 要復習 / ★</span>
-            <span className="font-bold text-emerald-600 dark:text-emerald-400">
-              {u.masteredCount}語 / {u.weakWordsCount}語 / {u.favoriteCount}
+            <span className="font-bold text-slate-900 dark:text-white">
+              {u.masteredCount} / {u.weakWordsCount} / {u.favoriteCount}
             </span>
           </div>
           <div>
-            <span className="text-slate-500 dark:text-slate-400 block">最終同期日時</span>
-            <span className="font-bold text-slate-700 dark:text-slate-300">
-              {formatDateTime(u.updatedAt)}
+            <span className="text-slate-500 dark:text-slate-400 block">XP / 連続日数 / 閲覧</span>
+            <span className="font-bold text-slate-900 dark:text-white">
+              {u.pointsXP.toLocaleString()} XP · {u.streakDays}日 · {u.viewedWordsCount}語
+            </span>
+          </div>
+          <div>
+            <span className="text-slate-500 dark:text-slate-400 block">累計クイズ時間 / 回数</span>
+            <span className="font-bold text-slate-900 dark:text-white">
+              {u.totalQuizSeconds > 0 ? formatDuration(u.totalQuizSeconds) : '-'} · {u.solvedQuizzesCount}回
             </span>
           </div>
         </div>
@@ -1236,7 +1495,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         className="w-full grid grid-cols-2 sm:grid-cols-4"
         itemClassName="min-w-0 !px-1.5 sm:!px-2 text-[11px] sm:text-sm"
         options={[
-          { value: 'users', label: 'ユーザー統計' },
+          {
+            value: 'users',
+            label: mergedOverview
+              ? `ユーザー統計 (${mergedOverview.summary.totalUsers})`
+              : 'ユーザー統計',
+          },
           {
             value: 'feedback',
             label: pendingCount > 0 ? `指摘・提案 (${pendingCount})` : `指摘・提案 (${reports.length})`,
@@ -1541,25 +1805,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
         </div>
-      ) : loading && !overview ? (
+      ) : loading && !mergedOverview ? (
         <GlassCard className="p-10 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
           <Loader2 className="w-4 h-4 animate-spin" />
           読み込み中...
         </GlassCard>
-      ) : overview ? (
+      ) : mergedOverview ? (
         <>
+          {cloudUsersNotice && (
+            <div className="px-3.5 py-2.5 rounded-2xl bg-amber-500/12 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{cloudUsersNotice}</span>
+            </div>
+          )}
+
           {/* Global Summary */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 tabular-nums">
             <GlassCard className="p-3.5 sm:p-4 rounded-[24px] min-w-0">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-[#007AFF] shrink-0" />
-                <span className="truncate">同期済みユーザー</span>
+                <span className="truncate">{cloudUsersLoaded ? '全期間登録ユーザー' : '同期済みユーザー'}</span>
               </p>
               <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1 break-words">
-                {overview.summary.totalUsers}人
+                {mergedOverview.summary.totalUsers}人
               </p>
               <p className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold mt-1 break-words">
-                うちBAN中: {overview.summary.bannedUsersCount ?? bannedAccounts.length}人
+                うちBAN中: {mergedOverview.summary.bannedUsersCount ?? bannedAccounts.length}人
               </p>
             </GlassCard>
 
@@ -1568,10 +1839,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 全体累計正答率
               </p>
               <p className="text-xl sm:text-2xl font-black text-[#007AFF] dark:text-[#60A5FA] mt-1 break-words">
-                {overview.summary.globalAccuracy}%
+                {mergedOverview.summary.globalAccuracy}%
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 break-words">
-                {overview.summary.totalCorrect.toLocaleString()} / {overview.summary.totalAnswers.toLocaleString()}問
+                {mergedOverview.summary.totalCorrect.toLocaleString()} / {mergedOverview.summary.totalAnswers.toLocaleString()}問
               </p>
             </GlassCard>
 
@@ -1580,22 +1851,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 30秒最高スコア
               </p>
               <p className="text-xl sm:text-2xl font-black text-amber-600 dark:text-amber-400 mt-1 break-words">
-                {overview.summary.topSprintScore}問
+                {mergedOverview.summary.topSprintScore}問
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 break-words">
-                総挑戦 {overview.summary.totalSprintRuns}回
+                総挑戦 {mergedOverview.summary.totalSprintRuns}回
               </p>
             </GlassCard>
 
             <GlassCard className="p-3.5 sm:p-4 rounded-[24px] min-w-0">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                合計クイズ時間 / XP
+                合計習得語数 / XP
               </p>
               <p className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1 break-words">
-                {formatDuration(overview.summary.totalQuizSeconds)}
+                {mergedOverview.summary.totalMasteredWords.toLocaleString()}語
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 break-words">
-                累計 {overview.summary.totalXP.toLocaleString()} XP
+                累計 {mergedOverview.summary.totalXP.toLocaleString()} XP
               </p>
             </GlassCard>
           </div>
@@ -1620,9 +1891,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={sortKey}
                 onValueChange={setSortKey}
                 size="sm"
-                className="w-full md:w-auto grid grid-cols-3 sm:grid-cols-5 md:inline-flex"
-                itemClassName="min-w-0 !px-1.5 sm:!px-2.5 text-[11px] sm:text-xs"
+                className="w-full md:w-auto grid grid-cols-3 sm:grid-cols-6 md:inline-flex"
+                itemClassName="min-w-0 px-1.5! sm:px-2.5! text-[11px] sm:text-xs"
                 options={[
+                  { value: 'updatedAt', label: '最終同期' },
                   { value: 'lastQuizAt', label: '最終挑戦' },
                   { value: 'accuracy', label: '正答率' },
                   { value: 'bestScore', label: '30秒' },
@@ -1675,16 +1947,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                               {u.email || u.uid}
                             </p>
-                            <p className="text-[10px] text-slate-400 dark:text-slate-500 tabular-nums mt-0.5">
-                              最終挑戦: {formatDateTime(u.lastQuizAt || u.updatedAt)}
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
+                              <span>最終同期: {formatDateTime(u.updatedAt)}</span>
+                              {(u.lastQuizAt || u.lastStudyDate) && (
+                                <span>
+                                  最終学習: {u.lastQuizAt ? formatDateTime(u.lastQuizAt) : u.lastStudyDate}
+                                </span>
+                              )}
                             </p>
                           </div>
                         </div>
 
                         <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-4 shrink-0 tabular-nums text-xs w-full sm:w-auto">
-                          <div className="grid grid-cols-3 gap-2 sm:gap-5 text-left sm:text-right flex-1 sm:flex-none min-w-0">
+                          <div className="grid grid-cols-4 gap-2 sm:gap-4 text-left sm:text-right flex-1 sm:flex-none min-w-0">
                             <div className="min-w-0">
-                              <span className="text-[10px] text-slate-400 block truncate">累計正答率</span>
+                              <span className="text-[10px] text-slate-400 block truncate">正答率</span>
                               <span className="font-black text-[#007AFF] dark:text-[#60A5FA]">
                                 {u.cumulativeAccuracy}%
                               </span>
@@ -1696,7 +1973,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </span>
                             </div>
                             <div className="min-w-0">
-                              <span className="text-[10px] text-slate-400 block truncate">30秒ベスト</span>
+                              <span className="text-[10px] text-slate-400 block truncate">習得</span>
+                              <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                                {u.masteredCount}語
+                              </span>
+                            </div>
+                            <div className="min-w-0">
+                              <span className="text-[10px] text-slate-400 block truncate">30秒</span>
                               <span className="font-black text-amber-600 dark:text-amber-400">
                                 {u.bestSprintScore}問
                               </span>
@@ -1722,15 +2005,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <GlassCard className="p-5 sm:p-6 space-y-4">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 pb-3 border-b border-slate-900/10 dark:border-white/10">
               <Zap className="w-4 h-4 text-amber-500" />
-              最近の30秒チャレンジ記録 ({overview.recentSprintRuns.length}件)
+              最近の30秒チャレンジ記録 ({mergedOverview.recentSprintRuns.length}件)
             </h3>
-            {overview.recentSprintRuns.length === 0 ? (
+            {mergedOverview.recentSprintRuns.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
                 まだ30秒チャレンジの記録がありません。
               </p>
             ) : (
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-900/10 dark:divide-white/10 text-xs tabular-nums">
-                {overview.recentSprintRuns.map((run) => (
+                {mergedOverview.recentSprintRuns.map((run) => (
                   <div key={run.id} className="py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="font-bold text-slate-900 dark:text-white truncate">

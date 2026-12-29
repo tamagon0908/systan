@@ -9,6 +9,7 @@ import { Lock, AlertCircle, Loader2, Ban, RefreshCw, LogOut } from 'lucide-react
 import { Word, UserStats, AppTab, AppLanguage, SyncStatus, QuizType, CommunityWordbookPayload, GlobalWordStatsMap, AccountBanStatus } from './types';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
+import { useFullscreen } from './hooks/useFullscreen';
 import { WordListTab } from './components/WordListTab';
 import { QuizTab } from './components/QuizTab';
 import { BattleTab } from './components/BattleTab';
@@ -206,6 +207,13 @@ export default function App() {
     const saved = localStorage.getItem('system_vocab_language');
     return (saved as AppLanguage) || AppLanguage.JA;
   });
+
+  const {
+    isFullscreen,
+    notice: fullscreenNotice,
+    clearNotice: clearFullscreenNotice,
+    toggleFullscreen,
+  } = useFullscreen(language === AppLanguage.JA);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem('system_vocab_dark_mode');
@@ -1929,20 +1937,39 @@ export default function App() {
         </div>
       )}
 
-      {/* Compact Top Floating Controls (Title, Language, Light/Dark, Account Sync) */}
+      {/* Compact Top Floating Controls (Title, Language, Light/Dark, Fullscreen, Account Sync) */}
       <Header
         language={language}
         setLanguage={setLanguage}
         darkMode={darkMode}
         setDarkMode={setDarkMode}
         authUser={user}
+        isAdmin={isVerifiedAdminUser(user)}
         cloudSyncStatus={syncStatus}
         onOpenAccountModal={() => handleOpenAccountModal()}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={toggleFullscreen}
         onSecretAdminTrigger={handleSecretAdminTrigger}
       />
 
+      {fullscreenNotice && (
+        <div
+          role="status"
+          className="fixed top-14 sm:top-16 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,30rem)] px-4 py-2.5 rounded-2xl border border-amber-500/35 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl shadow-lg flex items-center justify-between gap-3 text-xs font-semibold text-slate-800 dark:text-slate-100"
+        >
+          <span className="leading-snug">{fullscreenNotice}</span>
+          <button
+            type="button"
+            onClick={clearFullscreenNotice}
+            className="shrink-0 text-[11px] font-bold text-[#007AFF] dark:text-[#60A5FA] cursor-pointer"
+          >
+            {language === AppLanguage.JA ? '閉じる' : 'Close'}
+          </button>
+        </div>
+      )}
+
       {/* Primary content area (visited tabs stay mounted & hidden to keep tab switches instant) */}
-      <main id="app-main-content" className="flex-1 pt-2 pb-28">
+      <main id="app-main-content" className="flex-1 pt-2 pb-20 sm:pb-28">
         {showAdminScreen && adminToken ? (
           <AdminDashboard
             token={adminToken}
@@ -2147,6 +2174,8 @@ export default function App() {
                 onImportLegacyEmail={handleImportLegacyEmail}
                 onExportBackup={handleExportBackup}
                 onImportBackup={handleImportBackup}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreen}
                 onResetProgress={handleResetProgress}
                 t={t}
               />
@@ -2162,6 +2191,7 @@ export default function App() {
         initialMode={accountModalMode}
         language={language}
         authUser={user}
+        isAdmin={isVerifiedAdminUser(user)}
         currentNickname={nickname}
         cloudSyncStatus={syncStatus}
         lastSyncedAt={lastSyncedAt}

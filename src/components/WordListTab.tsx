@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { LayoutGroup, motion } from 'motion/react';
 import type { User } from 'firebase/auth';
 import {
   Search,
@@ -33,6 +34,8 @@ import {
   Pencil,
   Layers,
   List,
+  SlidersHorizontal,
+  ChevronUp,
 } from 'lucide-react';
 import { FlashcardDeck } from './FlashcardDeck';
 import { Word, UserStats, AppTranslation, FeedbackCategory, SharedWordbook, GlobalWordStatsMap } from '../types';
@@ -174,6 +177,20 @@ export const WordListTab: React.FC<WordListTabProps> = ({
   t,
 }) => {
   const [viewMode, setViewMode] = useState<'list' | 'cards'>('list');
+  const [mobileCardFiltersOpen, setMobileCardFiltersOpen] = useState<boolean>(false);
+  const [isSearchExpanded, setIsSearchExpanded] = useState<boolean>(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(max-width: 639px)').matches;
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const handleChange = (e: MediaQueryListEvent) => setIsMobileViewport(e.matches);
+    setIsMobileViewport(mq.matches);
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
   const [activeChapter, setActiveChapter] = useState<string>('1');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activePosFilter, setActivePosFilter] = useState<string>('all');
@@ -181,6 +198,21 @@ export const WordListTab: React.FC<WordListTabProps> = ({
   const [selectedWord, setSelectedWord] = useState<Word | null>(null);
   const [visibleCount, setVisibleCount] = useState<number>(48);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchOpen = isSearchExpanded || searchQuery.length > 0;
+
+  const handleOpenSearch = () => {
+    setIsSearchExpanded(true);
+    window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+  };
+
+  const handleCloseSearch = () => {
+    setSearchQuery('');
+    setIsSearchExpanded(false);
+    searchInputRef.current?.blur();
+  };
 
   const handleSetFavoriteSafe = (wordId: number, nextFav: boolean) => {
     if (onSetFavorite) {
@@ -196,6 +228,9 @@ export const WordListTab: React.FC<WordListTabProps> = ({
   const handleViewModeChange = (nextMode: 'list' | 'cards') => {
     if (viewMode === 'cards' && nextMode === 'list') {
       onFlushSync?.();
+    }
+    if (nextMode === 'cards') {
+      setMobileCardFiltersOpen(false);
     }
     setViewMode(nextMode);
   };
@@ -1493,142 +1528,438 @@ export const WordListTab: React.FC<WordListTabProps> = ({
 
   const currentStageLabel = stageOptions.find((s) => s.value === activeChapter)?.label || 'Stage 1';
   const currentPosLabel = posOptions.find((p) => p.value === activePosFilter)?.label || t.allWords;
+  const isMobileCardCompact = isMobileViewport && viewMode === 'cards' && !mobileCardFiltersOpen;
+  const mobileGlideTransition = { duration: 0.25, ease: [0.22, 1, 0.36, 1] as const };
+  const mobileChipBase =
+    'inline-flex items-center justify-center rounded-full border border-slate-900/10 dark:border-white/18 bg-white/92 dark:bg-[#243247]/92 text-slate-800 dark:text-slate-100 font-semibold shadow-xs active:scale-[0.97] transition-transform duration-100 cursor-pointer select-none whitespace-nowrap shrink-0';
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-4 py-4 space-y-5">
-      {/* Floating Liquid Glass Search & Filter Dock */}
-      <GlassCard className="rounded-[24px] p-3.5 sm:p-5 space-y-3.5">
-        <div className="flex items-center gap-2">
-          <div className="flex-1 min-w-0">
-            <GlassInput
-              id="wordbook-search-input"
-              size="md"
-              start={<Search className="w-4 h-4" />}
-              placeholder={t.searchPlaceholder}
-              value={searchQuery}
-              onValueChange={setSearchQuery}
-              clearLabel="Clear search"
-              className="w-full"
+    <div
+      className={`max-w-5xl mx-auto px-3 sm:px-4 overflow-x-clip ${
+        viewMode === 'cards' ? 'pt-1.5 pb-1 sm:py-4 space-y-2 sm:space-y-4' : 'py-4 space-y-4 sm:space-y-5'
+      }`}
+    >
+      {isMobileViewport ? (
+        /* Lightweight Mobile Liquid Glass Dock — only the 2 shared controls glide via GPU transform */
+        <LayoutGroup id="mobile-wordbook-dock">
+          <div className={`relative ${isMobileCardCompact ? 'p-0' : 'p-3.5'}`}>
+            {/* Static-blur frosted backdrop sheet that toggles via GPU opacity only (no scale/reflow) */}
+            <div
+              aria-hidden
+              className={`pointer-events-none absolute inset-0 rounded-[24px] border border-slate-900/8 dark:border-white/20 bg-white/90 dark:bg-[#1e293b]/88 shadow-[0_6px_20px_rgba(15,23,42,0.07)] dark:shadow-[0_8px_22px_rgba(0,0,0,0.3)] transition-opacity duration-[188ms] ease-out ${
+                isMobileCardCompact ? 'opacity-0' : 'opacity-100'
+              }`}
             />
-          </div>
-          <GlassTabs<'list' | 'cards'>
-            aria-label="表示モード"
-            value={viewMode}
-            onValueChange={handleViewModeChange}
-            size="sm"
-            className="shrink-0"
-            itemClassName="!px-2.5 sm:!px-3 text-xs whitespace-nowrap"
-            options={[
-              {
-                value: 'list',
-                label: '一覧',
-                icon: <List className="w-3.5 h-3.5 shrink-0" />,
-              },
-              {
-                value: 'cards',
-                label: 'カード',
-                icon: <Layers className="w-3.5 h-3.5 shrink-0" />,
-              },
-            ]}
-          />
-          {(onAddWord || onAddWordsBatch) && (
-            <GlassButton
-              id="open-add-word-modal-btn"
-              material="tinted"
-              size="md"
-              onClick={handleOpenAddModal}
-              icon={<Plus className="w-4 h-4" />}
-              iconPosition="start"
-              className="bg-[#007AFF] dark:bg-[#0A84FF] text-white shrink-0 whitespace-nowrap !px-2.5 sm:!px-4 text-xs sm:text-sm"
-            >
-              <span className="hidden sm:inline">{t.addWordBtn}</span>
-              <span className="sm:hidden">追加</span>
-            </GlassButton>
-          )}
-        </div>
 
-        {/* Mobile Filters: Thumb-friendly DropdownMenus + Favorites */}
-        <div className="flex sm:hidden items-center gap-1.5">
-          <GlassDropdownMenu>
-            <GlassDropdownMenuTrigger className="flex-1 min-w-0 justify-between !px-2.5 text-xs">
-              <span className="truncate">{currentStageLabel}</span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
-            </GlassDropdownMenuTrigger>
-            <GlassDropdownMenuContent align="start">
-              {stageOptions.map((opt) => (
-                <GlassDropdownMenuItem
-                  key={opt.value}
-                  onSelect={() => {
-                    setActiveChapter(opt.value);
-                    setSearchQuery('');
+            <div className="relative z-10 flex flex-wrap items-center gap-2">
+              {searchOpen && !isMobileCardCompact && (
+                <motion.div
+                  key="mobile-search-expanded"
+                  initial={{ opacity: 0.7, x: -6, clipPath: 'inset(0 78% 0 0 round 999px)' }}
+                  animate={{
+                    opacity: 1,
+                    x: 0,
+                    clipPath: 'inset(0 0% 0 0 round 999px)',
+                    transitionEnd: { clipPath: 'none' },
                   }}
-                  className="justify-between"
+                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                  onAnimationComplete={() => {
+                    searchInputRef.current?.closest('[data-glass-host]')?.dispatchEvent(new Event('glass-measure'));
+                  }}
+                  style={{ order: 1 }}
+                  className="basis-full flex items-center gap-2 min-w-0"
                 >
-                  <span>{opt.label}</span>
-                  {activeChapter === opt.value && <Check className="w-4 h-4 text-[#007AFF]" />}
-                </GlassDropdownMenuItem>
-              ))}
-            </GlassDropdownMenuContent>
-          </GlassDropdownMenu>
+                  <div className="relative flex-1 min-w-0">
+                    <GlassInput
+                      ref={searchInputRef}
+                      id="wordbook-search-input"
+                      type="search"
+                      size="md"
+                      autoFocus
+                      value={searchQuery}
+                      onValueChange={(next) => setSearchQuery(next)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          handleCloseSearch();
+                        }
+                      }}
+                      onBlur={(e) => {
+                        const host = e.currentTarget.closest('[data-glass-host]');
+                        if (host && e.relatedTarget instanceof Node && host.contains(e.relatedTarget)) {
+                          return;
+                        }
+                        if (searchQuery.trim().length === 0) {
+                          window.setTimeout(() => {
+                            setIsSearchExpanded(false);
+                          }, 120);
+                        }
+                      }}
+                      start={<Search className="w-4 h-4 text-[#007AFF] dark:text-[#60A5FA]" />}
+                      clearable
+                      clearLabel="検索語をクリア"
+                      tint={0.86}
+                      blur={10}
+                      placeholder={t.searchPlaceholder}
+                      className="w-full min-w-0 shrink!"
+                      inputClassName="text-slate-900 dark:text-white font-semibold"
+                      autoComplete="off"
+                      enterKeyHint="search"
+                    />
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute inset-0 overflow-hidden rounded-full"
+                    >
+                      <span className="animate-glass-sheen absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/55 dark:via-white/25 to-transparent" />
+                    </span>
+                  </div>
+                  <GlassButton
+                    id="wordbook-search-close-btn"
+                    type="button"
+                    size="md"
+                    material="clear"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleCloseSearch}
+                    className="shrink-0 px-3.5! text-xs"
+                  >
+                    閉じる
+                  </GlassButton>
+                </motion.div>
+              )}
 
-          <GlassDropdownMenu>
-            <GlassDropdownMenuTrigger className="justify-between !px-2 text-xs shrink-0 max-w-[6.5rem]">
-              <span className="truncate max-w-[4.5rem]">{currentPosLabel}</span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
-            </GlassDropdownMenuTrigger>
-            <GlassDropdownMenuContent align="end">
-              {posOptions.map((opt) => (
-                <GlassDropdownMenuItem
-                  key={opt.value}
-                  onSelect={() => setActivePosFilter(opt.value)}
-                  className="justify-between"
+              {!searchOpen && !isMobileCardCompact && (
+                <button
+                  id="wordbook-search-expand-btn"
+                  type="button"
+                  onClick={handleOpenSearch}
+                  aria-label="単語を検索"
+                  title="単語を検索"
+                  style={{ order: 1 }}
+                  className={`${mobileChipBase} w-10 h-10 p-0`}
                 >
-                  <span>{opt.label}</span>
-                  {activePosFilter === opt.value && <Check className="w-4 h-4 text-[#007AFF]" />}
-                </GlassDropdownMenuItem>
-              ))}
-            </GlassDropdownMenuContent>
-          </GlassDropdownMenu>
+                  <Search className="w-4 h-4 text-[#007AFF] dark:text-[#60A5FA]" />
+                </button>
+              )}
 
-          <GlassButton
-            id="favorites-only-toggle-mobile"
-            size="md"
-            material={showFavoritesOnly ? 'tinted' : 'clear'}
-            onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}
-            icon={<Star className={`w-3.5 h-3.5 ${showFavoritesOnly ? 'fill-white' : 'text-amber-500 fill-amber-500'}`} />}
-            iconPosition="start"
-            className={`!px-2.5 text-xs whitespace-nowrap shrink-0 ${
-              showFavoritesOnly ? 'bg-amber-500 text-white' : ''
-            }`}
-          >
-            {stats.favoriteWordIds?.length || 0}
-          </GlassButton>
-        </div>
+              {!(searchOpen && !isMobileCardCompact) && (
+                <motion.div
+                  key="mobile-view-tabs"
+                  layout="position"
+                  transition={mobileGlideTransition}
+                  style={{ order: 2 }}
+                  className={`shrink-0 ${isMobileCardCompact ? 'ml-auto' : ''}`}
+                >
+                  <GlassTabs<'list' | 'cards'>
+                    aria-label="表示モード"
+                    value={viewMode}
+                    onValueChange={handleViewModeChange}
+                    size="sm"
+                    className="shrink-0"
+                    itemClassName="px-2.5! text-xs whitespace-nowrap"
+                    options={[
+                      {
+                        value: 'list',
+                        label: '一覧',
+                        icon: <List className="w-3.5 h-3.5 shrink-0" />,
+                      },
+                      {
+                        value: 'cards',
+                        label: 'カード',
+                        icon: <Layers className="w-3.5 h-3.5 shrink-0" />,
+                      },
+                    ]}
+                  />
+                </motion.div>
+              )}
 
-        {/* Mobile Action Strip for Shared Wordbooks & Reporting / Proposing */}
-        <div className="grid sm:hidden grid-cols-2 gap-1.5 pt-1 border-t border-slate-900/8 dark:border-white/10">
-          <GlassButton
-            id="open-shared-wordbooks-mobile-btn"
-            size="sm"
-            material="clear"
-            onClick={() => openSharedModal('browse')}
-            icon={<Globe className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#60A5FA]" />}
-            iconPosition="start"
-            className="w-full justify-center !px-2 text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap"
-          >
-            みんなの単語帳
-          </GlassButton>
-          <GlassButton
-            id="open-feedback-modal-mobile-btn"
-            size="sm"
-            material="clear"
-            onClick={() => openFeedbackModal('add_word', null)}
-            icon={<Flag className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#60A5FA]" />}
-            iconPosition="start"
-            className="w-full justify-center !px-2 text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap"
-          >
-            提案・指摘
-          </GlassButton>
+              {!searchOpen && !isMobileCardCompact && (onAddWord || onAddWordsBatch) && (
+                <button
+                  id="open-add-word-modal-btn"
+                  type="button"
+                  onClick={handleOpenAddModal}
+                  style={{ order: 3 }}
+                  className="ml-auto shrink-0 inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-full bg-[#007AFF] dark:bg-[#0A84FF] text-white text-xs font-semibold shadow-xs active:scale-[0.97] transition-transform duration-100 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>追加</span>
+                </button>
+              )}
+
+              {!isMobileCardCompact && (
+                <div
+                  aria-hidden
+                  style={{ order: 4 }}
+                  className="basis-full h-0 -my-1 pointer-events-none"
+                />
+              )}
+
+              {/* Shared Stage selector / compact card filter toggle — glides smoothly via GPU transform */}
+              <motion.div
+                key="mobile-stage-control"
+                layout="position"
+                transition={mobileGlideTransition}
+                style={{ order: isMobileCardCompact ? 1 : 5 }}
+                className="flex-1 min-w-0"
+              >
+                {isMobileCardCompact ? (
+                  <button
+                    type="button"
+                    id="mobile-card-filter-toggle-btn"
+                    onClick={() => setMobileCardFiltersOpen(true)}
+                    className="w-full min-w-0 h-9 px-3 rounded-full bg-white/92 dark:bg-[#243247]/92 border border-black/10 dark:border-white/18 shadow-xs flex items-center justify-between gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100 active:scale-[0.98] transition-transform duration-100 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#60A5FA] shrink-0" />
+                      <span className="truncate">
+                        {currentStageLabel}
+                        {activePosFilter !== 'all' ? ` · ${currentPosLabel}` : ''}
+                        {showFavoritesOnly ? ' · ★' : ''}
+                      </span>
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                  </button>
+                ) : (
+                  <GlassDropdownMenu>
+                    <GlassDropdownMenuTrigger className="w-full min-w-0 justify-between px-2.5! text-xs h-10 bg-white/92! dark:bg-[#243247]/92!">
+                      <span className="truncate">{currentStageLabel}</span>
+                      <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                    </GlassDropdownMenuTrigger>
+                    <GlassDropdownMenuContent align="start">
+                      {stageOptions.map((opt) => (
+                        <GlassDropdownMenuItem
+                          key={opt.value}
+                          onSelect={() => {
+                            setActiveChapter(opt.value);
+                            setSearchQuery('');
+                          }}
+                          className="justify-between"
+                        >
+                          <span>{opt.label}</span>
+                          {activeChapter === opt.value && <Check className="w-4 h-4 text-[#007AFF]" />}
+                        </GlassDropdownMenuItem>
+                      ))}
+                    </GlassDropdownMenuContent>
+                  </GlassDropdownMenu>
+                )}
+              </motion.div>
+
+              {!isMobileCardCompact && (
+                <div style={{ order: 6 }} className="shrink-0">
+                  <GlassDropdownMenu>
+                    <GlassDropdownMenuTrigger className="justify-between px-2.5! text-xs shrink-0 max-w-[7rem] h-10 bg-white/92! dark:bg-[#243247]/92!">
+                      <span className="truncate max-w-[4.75rem]">{currentPosLabel}</span>
+                      <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                    </GlassDropdownMenuTrigger>
+                    <GlassDropdownMenuContent align="end">
+                      {posOptions.map((opt) => (
+                        <GlassDropdownMenuItem
+                          key={opt.value}
+                          onSelect={() => setActivePosFilter(opt.value)}
+                          className="justify-between"
+                        >
+                          <span>{opt.label}</span>
+                          {activePosFilter === opt.value && <Check className="w-4 h-4 text-[#007AFF]" />}
+                        </GlassDropdownMenuItem>
+                      ))}
+                    </GlassDropdownMenuContent>
+                  </GlassDropdownMenu>
+                </div>
+              )}
+
+              {!isMobileCardCompact && (
+                <button
+                  id="favorites-only-toggle-mobile"
+                  type="button"
+                  onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}
+                  style={{ order: 7 }}
+                  className={`h-10 px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-xs font-semibold shrink-0 whitespace-nowrap active:scale-[0.97] transition-transform duration-100 cursor-pointer ${
+                    showFavoritesOnly
+                      ? 'bg-amber-500 text-white border border-amber-500 shadow-xs'
+                      : 'bg-white/92 dark:bg-[#243247]/92 text-slate-800 dark:text-slate-100 border border-slate-900/10 dark:border-white/18 shadow-xs'
+                  }`}
+                >
+                  <Star className={`w-3.5 h-3.5 shrink-0 ${showFavoritesOnly ? 'fill-white' : 'text-amber-500 fill-amber-500'}`} />
+                  <span>{stats.favoriteWordIds?.length || 0}</span>
+                </button>
+              )}
+
+              {!isMobileCardCompact && (
+                <div
+                  style={{ order: 8 }}
+                  className="basis-full space-y-2 pt-1.5 border-t border-slate-900/8 dark:border-white/10"
+                >
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      id="open-shared-wordbooks-mobile-btn"
+                      type="button"
+                      onClick={() => openSharedModal('browse')}
+                      className={`${mobileChipBase} w-full h-8 gap-1.5 px-2 text-xs text-slate-700 dark:text-slate-200`}
+                    >
+                      <Globe className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#60A5FA] shrink-0" />
+                      <span>みんなの単語帳</span>
+                    </button>
+                    <button
+                      id="open-feedback-modal-mobile-btn"
+                      type="button"
+                      onClick={() => openFeedbackModal('add_word', null)}
+                      className={`${mobileChipBase} w-full h-8 gap-1.5 px-2 text-xs text-slate-700 dark:text-slate-200`}
+                    >
+                      <Flag className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#60A5FA] shrink-0" />
+                      <span>提案・指摘</span>
+                    </button>
+                  </div>
+
+                  {viewMode === 'cards' && mobileCardFiltersOpen && (
+                    <button
+                      type="button"
+                      id="mobile-card-filter-collapse-btn"
+                      onClick={() => setMobileCardFiltersOpen(false)}
+                      className="w-full h-8 rounded-full bg-slate-900/6 dark:bg-white/10 active:bg-slate-900/12 dark:active:bg-white/15 flex items-center justify-center gap-1 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      <span>フィルターを折りたたむ</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </LayoutGroup>
+      ) : (
+        /* Desktop Floating Liquid Glass Search & Filter Dock */
+        <GlassCard className="rounded-[24px] p-5 space-y-3.5">
+        <div className="flex items-center gap-2 min-h-10">
+          {searchOpen ? (
+            <motion.div
+              key="search-expanded"
+              initial={{ opacity: 0.7, x: -6, clipPath: 'inset(0 82% 0 0 round 999px)' }}
+              animate={{
+                opacity: 1,
+                x: 0,
+                clipPath: 'inset(0 0% 0 0 round 999px)',
+                transitionEnd: { clipPath: 'none' },
+              }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              onAnimationComplete={() => {
+                searchInputRef.current?.closest('[data-glass-host]')?.dispatchEvent(new Event('glass-measure'));
+              }}
+              className="flex-1 min-w-0 flex items-center gap-2"
+            >
+              <div className="relative flex-1 min-w-0">
+                <GlassInput
+                  ref={searchInputRef}
+                  id="wordbook-search-input"
+                  type="search"
+                  size="md"
+                  autoFocus
+                  value={searchQuery}
+                  onValueChange={(next) => setSearchQuery(next)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      handleCloseSearch();
+                    }
+                  }}
+                  onBlur={(e) => {
+                    const host = e.currentTarget.closest('[data-glass-host]');
+                    if (host && e.relatedTarget instanceof Node && host.contains(e.relatedTarget)) {
+                      return;
+                    }
+                    if (searchQuery.trim().length === 0) {
+                      window.setTimeout(() => {
+                        setIsSearchExpanded(false);
+                      }, 120);
+                    }
+                  }}
+                  start={<Search className="w-4 h-4 text-[#007AFF] dark:text-[#60A5FA]" />}
+                  clearable
+                  clearLabel="検索語をクリア"
+                  tint={0.86}
+                  blur={10}
+                  placeholder={t.searchPlaceholder}
+                  className="w-full min-w-0 shrink!"
+                  inputClassName="text-slate-900 dark:text-white font-semibold"
+                  autoComplete="off"
+                  enterKeyHint="search"
+                />
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 overflow-hidden rounded-full"
+                >
+                  <span className="animate-glass-sheen absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/55 dark:via-white/25 to-transparent" />
+                </span>
+              </div>
+              <GlassButton
+                id="wordbook-search-close-btn"
+                type="button"
+                size="md"
+                material="clear"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleCloseSearch}
+                className="shrink-0 px-3.5! text-xs sm:text-sm"
+              >
+                閉じる
+              </GlassButton>
+            </motion.div>
+            ) : (
+              <motion.div
+                key="search-collapsed"
+                initial={{ opacity: 0, x: -6 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -6 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="w-full flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <GlassButton
+                    id="wordbook-search-expand-btn"
+                    type="button"
+                    size="md"
+                    material="clear"
+                    onClick={handleOpenSearch}
+                    aria-label="単語を検索"
+                    title="単語を検索"
+                    className="w-10! h-10! p-0! gap-0! shrink-0 rounded-full"
+                  >
+                    <Search className="w-4 h-4 text-[#007AFF] dark:text-[#60A5FA]" />
+                  </GlassButton>
+
+                  <GlassTabs<'list' | 'cards'>
+                    aria-label="表示モード"
+                    value={viewMode}
+                    onValueChange={handleViewModeChange}
+                    size="sm"
+                    className="shrink-0"
+                    itemClassName="!px-3 sm:!px-3.5 text-xs whitespace-nowrap"
+                    options={[
+                      {
+                        value: 'list',
+                        label: '一覧',
+                        icon: <List className="w-3.5 h-3.5 shrink-0" />,
+                      },
+                      {
+                        value: 'cards',
+                        label: 'カード',
+                        icon: <Layers className="w-3.5 h-3.5 shrink-0" />,
+                      },
+                    ]}
+                  />
+                </div>
+
+                {(onAddWord || onAddWordsBatch) && (
+                  <GlassButton
+                    id="open-add-word-modal-btn"
+                    material="tinted"
+                    size="md"
+                    onClick={handleOpenAddModal}
+                    icon={<Plus className="w-4 h-4" />}
+                    iconPosition="start"
+                    className="bg-[#007AFF] dark:bg-[#0A84FF] text-white shrink-0 whitespace-nowrap !px-3.5 sm:!px-4 text-xs sm:text-sm"
+                  >
+                    <span className="hidden sm:inline">{t.addWordBtn}</span>
+                    <span className="sm:hidden">追加</span>
+                  </GlassButton>
+                )}
+              </motion.div>
+            )}
         </div>
 
         {/* Desktop Stage Tabs with sliding GlassLens */}
@@ -1698,21 +2029,36 @@ export const WordListTab: React.FC<WordListTabProps> = ({
           </div>
         </div>
       </GlassCard>
+      )}
 
       {viewMode === 'cards' ? (
-        <FlashcardDeck
-          words={filteredWords}
-          stats={stats}
-          globalWordStats={globalWordStats}
-          audioSpeed={audioSpeed}
-          isActive={isActive && viewMode === 'cards'}
-          onSetFavorite={handleSetFavoriteSafe}
-          onTrackWordView={onTrackWordView}
-          onExitToList={() => handleViewModeChange('list')}
-          onSessionFlush={onFlushSync}
-        />
+        <motion.div
+          key="view-cards"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <FlashcardDeck
+            words={filteredWords}
+            filterKey={`${activeChapter}|${activePosFilter}|${searchQuery.trim()}|${showFavoritesOnly ? 'fav' : 'all'}`}
+            stats={stats}
+            globalWordStats={globalWordStats}
+            audioSpeed={audioSpeed}
+            isActive={isActive && viewMode === 'cards'}
+            onSetFavorite={handleSetFavoriteSafe}
+            onTrackWordView={onTrackWordView}
+            onExitToList={() => handleViewModeChange('list')}
+            onSessionFlush={onFlushSync}
+          />
+        </motion.div>
       ) : (
-        <>
+        <motion.div
+          key="view-list"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          className="space-y-5"
+        >
       {bulkNotice && (
         <GlassCard className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3 border border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-500/15">
           <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-300">
@@ -1980,7 +2326,7 @@ export const WordListTab: React.FC<WordListTabProps> = ({
           )}
         </>
       )}
-        </>
+        </motion.div>
       )}
 
       {/* Add Word Dialog (Single + Bulk + Chrome Built-in AI Translator) */}

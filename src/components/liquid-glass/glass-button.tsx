@@ -53,11 +53,11 @@ const sizes: Record<GlassButtonSize, string> = {
   xl: 'h-16 gap-2.5 px-8 text-lg [&_svg]:size-5',
 }
 
-// The look before the glass draws (first paint, and the permanent look without WebGL2).
+// Default look before glass draws, and the crisp surface fill painted by tinted Liquid Glass
+// so clear buttons never punch a sharp transparent window through dialogs or cards.
 const fallback: Record<GlassMaterial, string> = {
-  // Text follows the glass's own tone once it draws, so it reads on any backdrop.
   clear:
-    'border border-black/10 bg-white/60 text-neutral-900 shadow-sm backdrop-blur-md dark:border-white/15 dark:bg-white/10 dark:text-white data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900',
+    'border border-slate-900/12 bg-white/95 text-slate-900 shadow-sm dark:border-white/18 dark:bg-[#1e293b]/95 dark:text-white',
   tinted: '',
 }
 
@@ -81,10 +81,13 @@ export function GlassButton({
   const corners = /(^|\s)!?rounded-/.test(own) ? '' : 'rounded-full'
   const wrap = /(^|\s)!?whitespace-/.test(own) ? '' : 'whitespace-nowrap'
   const classes = `inline-flex shrink-0 cursor-pointer items-center justify-center ${corners} font-semibold ${wrap} select-none outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:opacity-40 [&_svg]:shrink-0 ${sizes[size]} ${fallback[material]}`
+  // Use tinted Liquid Glass layer for `clear` buttons so nested buttons inside dialogs/cards
+  // keep full WebGL rim lighting, bevel, swell, press, and pull without showing raw background text.
+  const layerMaterial: GlassMaterial = material === 'clear' ? 'tinted' : material
   // The glass layer must be the host's first child.
   const content = (label: ReactNode) => (
     <>
-      <GlassLayer material={material} tint={tint} pull={pull} />
+      <GlassLayer material={layerMaterial} tint={tint} pull={pull} />
       {/* A label or an icon that changes comes in out of a blur, as in every glass button (GlassSwap). */}
       {icon && iconPosition === 'start' && <GlassSwap>{icon}</GlassSwap>}
       <GlassSwap>{label}</GlassSwap>
