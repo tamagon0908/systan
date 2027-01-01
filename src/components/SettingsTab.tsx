@@ -30,6 +30,7 @@ import {
 import type { User } from 'firebase/auth';
 import { AppLanguage, AppTranslation } from '../types';
 import type { AccountModalInitialMode } from './AccountModal';
+import { PWAInstallCard } from './PWAControls';
 import { GlassCard } from './liquid-glass/glass-card';
 import { GlassButton } from './liquid-glass/glass-button';
 import { GlassTabs } from './liquid-glass/glass-tabs';
@@ -615,6 +616,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           )}
         </GlassCard>
       )}
+
+      {/* PWA Install & Offline Mode */}
+      <PWAInstallCard language={language} />
 
       <GlassCard className="p-4 sm:p-6 space-y-6">
         <h2

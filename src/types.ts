@@ -69,6 +69,10 @@ export interface UserStats {
       correctCount: number;
       incorrectCount: number;
       lastTested?: string;
+      nextReviewAt?: string;
+      intervalDays?: number;
+      easeFactor?: number;
+      repetitions?: number;
     };
   };
   xpHistory?: { [dateStr: string]: number };

@@ -16,10 +16,18 @@ import {
   AlertCircle,
   Maximize2,
   Minimize2,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { AppLanguage, AppTranslation } from '../types';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { GlassCard } from './liquid-glass/glass-card';
-import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from './liquid-glass/glass-button-group';
+import {
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+  GlassButtonGroupSeparator,
+  GlassButtonGroupText,
+} from './liquid-glass/glass-button-group';
 
 interface HeaderProps {
   language: AppLanguage;
@@ -68,7 +76,15 @@ export const Header: React.FC<HeaderProps> = ({
     }, 3000);
   };
 
+  const { isOnline } = useOnlineStatus();
   const isJa = language === AppLanguage.JA;
+  const networkLabel = isOnline
+    ? isJa
+      ? 'オンライン'
+      : 'Online'
+    : isJa
+      ? 'オフライン'
+      : 'Offline';
   const isVerifiedSignedIn = Boolean(authUser && authUser.emailVerified);
   const syncLabel =
     cloudSyncStatus === 'syncing'
@@ -178,6 +194,29 @@ export const Header: React.FC<HeaderProps> = ({
               <GlassButtonGroupSeparator />
             </>
           )}
+
+          <GlassButtonGroupText
+            id="header-network-status"
+            role="status"
+            aria-live="polite"
+            aria-label={networkLabel}
+            title={networkLabel}
+            className="!h-7 sm:!h-8 !min-w-7 !px-1.5 sm:!px-2.5 !opacity-100"
+          >
+            {isOnline ? (
+              <Wifi
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500 dark:text-emerald-400"
+                aria-hidden="true"
+              />
+            ) : (
+              <WifiOff
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-500 dark:text-amber-400"
+                aria-hidden="true"
+              />
+            )}
+          </GlassButtonGroupText>
+
+          <GlassButtonGroupSeparator />
 
           <GlassButtonGroupItem
             id="language-switch-btn"

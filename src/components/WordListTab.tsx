@@ -36,6 +36,7 @@ import {
   List,
   SlidersHorizontal,
   ChevronUp,
+  ArrowUp,
 } from 'lucide-react';
 import { FlashcardDeck } from './FlashcardDeck';
 import { Word, UserStats, AppTranslation, FeedbackCategory, SharedWordbook, GlobalWordStatsMap } from '../types';
@@ -83,6 +84,7 @@ interface WordListTabProps {
   onUpdateCustomWord?: (wordId: number, updates: Omit<Word, 'id' | 'chapter'>) => Word | null;
   onDeleteCustomWord?: (wordId: number) => void;
   onTrackWordView: (wordId: number) => void;
+  onFlashcardReview?: (wordId: number, isKnown: boolean) => void;
   audioSpeed: number;
   onToggleFavorite?: (wordId: number) => void;
   onSetFavorite?: (wordId: number, isFavorite: boolean) => void;
@@ -169,6 +171,7 @@ export const WordListTab: React.FC<WordListTabProps> = ({
   onUpdateCustomWord,
   onDeleteCustomWord,
   onTrackWordView,
+  onFlashcardReview,
   audioSpeed,
   onToggleFavorite,
   onSetFavorite,
@@ -179,6 +182,7 @@ export const WordListTab: React.FC<WordListTabProps> = ({
   const [viewMode, setViewMode] = useState<'list' | 'cards'>('list');
   const [mobileCardFiltersOpen, setMobileCardFiltersOpen] = useState<boolean>(false);
   const [isSearchExpanded, setIsSearchExpanded] = useState<boolean>(false);
+  const [showScrollTop, setShowScrollTop] = useState<boolean>(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
     return window.matchMedia('(max-width: 639px)').matches;
@@ -204,7 +208,7 @@ export const WordListTab: React.FC<WordListTabProps> = ({
   const handleOpenSearch = () => {
     setIsSearchExpanded(true);
     window.requestAnimationFrame(() => {
-      searchInputRef.current?.focus();
+      searchInputRef.current?.focus({ preventScroll: true });
     });
   };
 
@@ -212,6 +216,53 @@ export const WordListTab: React.FC<WordListTabProps> = ({
     setSearchQuery('');
     setIsSearchExpanded(false);
     searchInputRef.current?.blur();
+  };
+
+  // Show scroll-to-top button after scrolling down in word list mode
+  useEffect(() => {
+    if (!isActive || viewMode !== 'list') {
+      setShowScrollTop(false);
+      return;
+    }
+    const updateScrollState = () => {
+      setShowScrollTop(window.scrollY > 360);
+    };
+    updateScrollState();
+    window.addEventListener('scroll', updateScrollState, { passive: true });
+    return () => window.removeEventListener('scroll', updateScrollState);
+  }, [isActive, viewMode]);
+
+  // Expand & focus the search bar on PC when pressing '/'
+  useEffect(() => {
+    if (!isActive) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      if (window.scrollY > 120) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      setIsSearchExpanded(true);
+      window.requestAnimationFrame(() => {
+        searchInputRef.current?.focus({ preventScroll: true });
+      });
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isActive]);
+
+  const handleScrollToTop = () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSetFavoriteSafe = (wordId: number, nextFav: boolean) => {
@@ -1916,7 +1967,7 @@ export const WordListTab: React.FC<WordListTabProps> = ({
                     material="clear"
                     onClick={handleOpenSearch}
                     aria-label="単語を検索"
-                    title="単語を検索"
+                    title="単語を検索 (/)"
                     className="w-10! h-10! p-0! gap-0! shrink-0 rounded-full"
                   >
                     <Search className="w-4 h-4 text-[#007AFF] dark:text-[#60A5FA]" />
@@ -2047,6 +2098,9 @@ export const WordListTab: React.FC<WordListTabProps> = ({
             isActive={isActive && viewMode === 'cards'}
             onSetFavorite={handleSetFavoriteSafe}
             onTrackWordView={onTrackWordView}
+            onReviewCard={onFlashcardReview}
+            onUpdateCustomWord={onUpdateCustomWord}
+            onDeleteCustomWord={onDeleteCustomWord}
             onExitToList={() => handleViewModeChange('list')}
             onSessionFlush={onFlushSync}
           />
@@ -3938,6 +3992,35 @@ export const WordListTab: React.FC<WordListTabProps> = ({
           )}
         </GlassDialogContent>
       </GlassDialog>
+
+      {/* Floating Scroll-to-Top Button (Word List mode) */}
+      {isActive && viewMode === 'list' && showScrollTop && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          onAnimationComplete={() => {
+            document
+              .getElementById('wordbook-scroll-top-btn')
+              ?.closest('[data-glass-host]')
+              ?.dispatchEvent(new Event('glass-measure'));
+          }}
+          className="fixed right-3 sm:right-6 bottom-[4.75rem] md:bottom-6 z-40"
+        >
+          <GlassButton
+            id="wordbook-scroll-top-btn"
+            type="button"
+            size="md"
+            material="clear"
+            onClick={handleScrollToTop}
+            aria-label="一番上に戻る"
+            title="一番上に戻る"
+            className="w-11! h-11! p-0! gap-0! rounded-full shadow-lg"
+          >
+            <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5 text-[#007AFF] dark:text-[#60A5FA]" />
+          </GlassButton>
+        </motion.div>
+      )}
     </div>
   );
 };

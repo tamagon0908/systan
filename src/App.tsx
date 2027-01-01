@@ -17,8 +17,14 @@ import { StatsTab, type StatsSubTab } from './components/StatsTab';
 import { SettingsTab } from './components/SettingsTab';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AccountModal, type AccountModalInitialMode } from './components/AccountModal';
+import { OfflineIndicator, PWAInstallBanner } from './components/PWAControls';
 import { SYSTEM_WORDS } from './data/wordsList';
 import { TRANSLATIONS } from './data/translations';
+import {
+  computeNextSM2,
+  getTodayDateStr,
+  incrementTodayReviewCount,
+} from './lib/spacedRepetition';
 import { GlassStyles } from './components/liquid-glass/glass-layer';
 import { GlassCard } from './components/liquid-glass/glass-card';
 import { setGlassAnimationSpeed, setGlassSolidMode } from './components/liquid-glass/engine';
@@ -667,6 +673,10 @@ export default function App() {
       document.documentElement.classList.remove('dark');
       document.documentElement.dataset.theme = 'light';
     }
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', darkMode ? '#0f172a' : '#f2f5fa');
+    }
   }, [darkMode]);
 
   useEffect(() => {
@@ -1312,6 +1322,30 @@ export default function App() {
     });
   };
 
+  const handleFlashcardReview = (wordId: number, isKnown: boolean) => {
+    const todayStr = getTodayDateStr();
+    setStats((prev) => {
+      const currentWordProg = prev.wordProgress[wordId] || { correctCount: 0, incorrectCount: 0 };
+      const sm2 = computeNextSM2(currentWordProg, isKnown, todayStr);
+      const nextStats: UserStats = {
+        ...prev,
+        viewedWordsCount: prev.viewedWordsCount + 1,
+        lastStudyDate: todayStr,
+        wordProgress: {
+          ...prev.wordProgress,
+          [wordId]: {
+            ...currentWordProg,
+            lastTested: todayStr,
+            ...sm2,
+          },
+        },
+      };
+      latestDataRef.current.stats = nextStats;
+      return nextStats;
+    });
+    incrementTodayReviewCount(1);
+  };
+
   const handleUpdateStats = (
     isCorrect: boolean,
     wordId: number,
@@ -1344,11 +1378,13 @@ export default function App() {
       };
 
       const currentWordProg = prev.wordProgress[wordId] || { correctCount: 0, incorrectCount: 0 };
+      const sm2 = computeNextSM2(currentWordProg, isCorrect, todayStr);
 
       const updatedWordRecord = {
         correctCount: currentWordProg.correctCount + (isCorrect ? 1 : 0),
         incorrectCount: currentWordProg.incorrectCount + (!isCorrect ? 1 : 0),
         lastTested: todayStr,
+        ...sm2,
       };
 
       const isFinishingThisQuiz = !isSprint && (prev.totalAnswersCount + 1) % 10 === 0 && prev.totalAnswersCount > 0;
@@ -1374,6 +1410,7 @@ export default function App() {
       latestDataRef.current.stats = nextStats;
       return nextStats;
     });
+    incrementTodayReviewCount(1);
 
     // Queue aggregate accuracy for core + community words (IDs 1..9999);
     // flushed in a single batch once the quiz/sprint/battle finishes or page hides.
@@ -2085,6 +2122,8 @@ export default function App() {
                   audioEnabled={audioEnabled}
                   setAudioEnabled={setAudioEnabled}
                   onToggleFavorite={handleToggleFavorite}
+                  onUpdateCustomWord={handleUpdateCustomWord}
+                  onDeleteCustomWord={handleDeleteCustomWord}
                   isActive={renderedTab === AppTab.QUIZ}
                   t={t}
                 />
@@ -2119,6 +2158,7 @@ export default function App() {
                   onUpdateCustomWord={handleUpdateCustomWord}
                   onDeleteCustomWord={handleDeleteCustomWord}
                   onTrackWordView={handleTrackWordView}
+                  onFlashcardReview={handleFlashcardReview}
                   audioSpeed={audioSpeed}
                   onToggleFavorite={handleToggleFavorite}
                   onSetFavorite={handleSetFavorite}
@@ -2249,6 +2289,10 @@ export default function App() {
           </form>
         </GlassDialogContent>
       </GlassDialog>
+
+      {/* Offline / Reconnect Status Pill & Dismissible PWA Install Banner */}
+      <OfflineIndicator language={language} />
+      {!isAccountBanned && <PWAInstallBanner language={language} />}
 
       {/* Floating Liquid Glass bottom dock with GlassTabs lens animation */}
       {!isAccountBanned && (

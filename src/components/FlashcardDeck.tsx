@@ -10,16 +10,19 @@ import {
   ArrowRight,
   Check,
   List,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Shuffle,
   Star,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
 import type { GlobalWordStatsMap, UserStats, Word } from '../types';
 import { GlassButton } from './liquid-glass/glass-button';
 import { GlassCard } from './liquid-glass/glass-card';
+import { DeleteCustomWordDialog, EditCustomWordDialog } from './CustomWordDialogs';
 
 interface FlashcardDeckProps {
   words: Word[];
@@ -30,6 +33,9 @@ interface FlashcardDeckProps {
   isActive?: boolean;
   onSetFavorite: (wordId: number, isFavorite: boolean) => void;
   onTrackWordView?: (wordId: number) => void;
+  onReviewCard?: (wordId: number, isKnown: boolean) => void;
+  onUpdateCustomWord?: (wordId: number, updates: Omit<Word, 'id' | 'chapter'>) => Word | null;
+  onDeleteCustomWord?: (wordId: number) => void;
   onExitToList: () => void;
   onSessionFlush?: () => void;
 }
@@ -61,6 +67,9 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
   isActive = true,
   onSetFavorite,
   onTrackWordView,
+  onReviewCard,
+  onUpdateCustomWord,
+  onDeleteCustomWord,
   onExitToList,
   onSessionFlush,
 }) => {
@@ -79,6 +88,8 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
   const [addedFavCount, setAddedFavCount] = useState<number>(0);
   const [feedbackLabel, setFeedbackLabel] = useState<{ text: string; tone: 'emerald' | 'amber' } | null>(null);
   const [isAnimatingOut, setIsAnimatingOut] = useState<boolean>(false);
+  const [editTargetWord, setEditTargetWord] = useState<Word | null>(null);
+  const [deleteTargetWord, setDeleteTargetWord] = useState<Word | null>(null);
 
   const cardElRef = useRef<HTMLDivElement | null>(null);
   const isAnimatingOutRef = useRef<boolean>(false);
@@ -99,6 +110,9 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
   const leftStampOpacity = useTransform(x, [-72, -16], [1, 0]);
   const cardTintRight = useTransform(x, [0, 96], [0, 0.14]);
   const cardTintLeft = useTransform(x, [-96, 0], [0.16, 0]);
+  const nextCardScale = useTransform(x, [-220, 0, 220], [1, 0.955, 1]);
+  const nextCardY = useTransform(x, [-220, 0, 220], [0, 8, 0]);
+  const nextCardOpacity = useTransform(x, [-180, 0, 180], [1, 0.72, 1]);
 
   const showToast = useCallback((text: string, tone: 'emerald' | 'amber') => {
     setFeedbackLabel({ text, tone });
@@ -174,7 +188,50 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
 
   const currentWord = deck[currentIndex] || null;
   const nextWord = deck[currentIndex + 1] || null;
+  const thirdWord = deck[currentIndex + 2] || null;
   const isFinished = deck.length > 0 && currentIndex >= deck.length;
+
+  const handleCustomWordUpdated = useCallback(
+    (updated: Word) => {
+      setDeck((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+      setUnknownWords((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+      setHistory((prev) =>
+        prev.map((entry) => (entry.word.id === updated.id ? { ...entry, word: updated } : entry))
+      );
+      showToast(`「${updated.word}」を更新しました`, 'emerald');
+    },
+    [showToast]
+  );
+
+  const handleCustomWordDeleted = useCallback(
+    (target: Word) => {
+      onDeleteCustomWord?.(target.id);
+      deckVersionRef.current += 1;
+      activeAnimationRef.current?.stop();
+      activeAnimationRef.current = null;
+      if (commitFallbackTimerRef.current !== null) {
+        window.clearTimeout(commitFallbackTimerRef.current);
+        commitFallbackTimerRef.current = null;
+      }
+      isAnimatingOutRef.current = false;
+      setIsAnimatingOut(false);
+      x.stop();
+      y.stop();
+      x.set(0);
+      y.set(0);
+      setIsFlipped(false);
+      setDeck((prev) => {
+        const nextDeck = prev.filter((w) => w.id !== target.id);
+        setCurrentIndex((idx) => Math.min(idx, nextDeck.length));
+        return nextDeck;
+      });
+      setUnknownWords((prev) => prev.filter((w) => w.id !== target.id));
+      setHistory((prev) => prev.filter((entry) => entry.word.id !== target.id));
+      setDeleteTargetWord(null);
+      showToast(`「${target.word}」を削除しました`, 'amber');
+    },
+    [onDeleteCustomWord, showToast, x, y]
+  );
 
   useEffect(() => {
     if (isFinished && !flushedOnCompleteRef.current) {
@@ -228,7 +285,11 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
       }
 
       setHistory((prev) => [...prev, { word, decision, prevFavorited }]);
-      onTrackWordView?.(word.id);
+      if (onReviewCard) {
+        onReviewCard(word.id, decision === 'known');
+      } else {
+        onTrackWordView?.(word.id);
+      }
 
       const exitX = decision === 'known' ? 420 : -420;
       const versionAtStart = deckVersionRef.current;
@@ -269,6 +330,7 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
       favoriteSet,
       onSetFavorite,
       onTrackWordView,
+      onReviewCard,
       showToast,
       unfavoriteOnKnown,
       x,
@@ -608,7 +670,12 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
     currentWord && currentWord.id < 10000 && globalWordStats
       ? globalWordStats[String(currentWord.id)]
       : undefined;
+  const nextGlobalStat =
+    nextWord && nextWord.id < 10000 && globalWordStats
+      ? globalWordStats[String(nextWord.id)]
+      : undefined;
   const currentIsFavorited = currentWord ? favoriteSet.has(currentWord.id) : false;
+  const nextIsFavorited = nextWord ? favoriteSet.has(nextWord.id) : false;
 
   const hasActiveRange = Boolean(rangeStart.trim() || rangeEnd.trim());
 
@@ -868,11 +935,72 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
         <div className="space-y-2 sm:space-y-3">
           {/* Card Stack sized dynamically to fit mobile viewports without scrolling */}
           <div className="relative h-[clamp(210px,calc(100dvh-295px),340px)] sm:h-[290px] w-full flex items-center justify-center">
-            {nextWord && (
+            {thirdWord && (
               <div
                 aria-hidden="true"
-                className="absolute inset-x-3 top-2 bottom-0 rounded-[26px] sm:rounded-[28px] bg-white/45 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/10 scale-[0.96] pointer-events-none"
+                className="pointer-events-none absolute inset-x-4 top-3 bottom-[-6px] rounded-[26px] sm:rounded-[28px] bg-white/45 dark:bg-slate-900/40 border border-black/[0.06] dark:border-white/10 scale-[0.91] opacity-60"
               />
+            )}
+
+            {nextWord && (
+              <motion.div
+                key={`preview-${nextWord.id}-${currentIndex + 1}`}
+                aria-hidden="true"
+                style={{ scale: nextCardScale, y: nextCardY, opacity: nextCardOpacity }}
+                className="pointer-events-none select-none absolute inset-0 z-[5] w-full h-full rounded-[26px] sm:rounded-[28px] backdrop-blur-xl bg-white/94 dark:bg-slate-900/92 border border-black/10 dark:border-white/15 shadow-md overflow-hidden flex flex-col justify-between p-4 sm:p-6"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                  <div className="flex items-center gap-1.5 min-w-0 truncate">
+                    <span className="font-mono">
+                      {nextWord.id >= 10001
+                        ? '追加'
+                        : nextWord.id >= 5001
+                        ? '承認追加'
+                        : `No. ${nextWord.id}`}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{nextWord.partOfSpeech}</span>
+                    {nextGlobalStat && nextGlobalStat.total > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>全体 {nextGlobalStat.accuracy}%</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 opacity-60">
+                    <span className="p-2 rounded-full text-slate-500 dark:text-slate-300">
+                      <Volume2 className="w-4 h-4" />
+                    </span>
+                    <span
+                      className={`p-2 rounded-full ${
+                        nextIsFavorited ? 'text-amber-500' : 'text-slate-400'
+                      }`}
+                    >
+                      <Star className={`w-4 h-4 ${nextIsFavorited ? 'fill-amber-500' : ''}`} />
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center gap-1.5 sm:gap-2.5 px-1">
+                  <p className="text-2xl sm:text-4xl font-black tracking-tight text-slate-900 dark:text-white break-words max-w-full">
+                    {direction === 'en_to_ja' ? nextWord.word : nextWord.meaning}
+                  </p>
+                  <p className="text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                    タップ・上下スライドでめくる
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-400 dark:text-slate-500 opacity-75">
+                  <span className="inline-flex items-center gap-1">
+                    <ArrowLeft className="w-3 h-3 text-amber-500" />
+                    わからない・★登録
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    わかる
+                    <ArrowRight className="w-3 h-3 text-emerald-500" />
+                  </span>
+                </div>
+              </motion.div>
             )}
 
             {currentWord && (
@@ -880,9 +1008,9 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
                 ref={cardElRef}
                 key={`${currentWord.id}-${currentIndex}`}
                 id={`flashcard-active-${currentWord.id}`}
-                initial={{ opacity: 0.78, scale: 0.96 }}
+                initial={false}
                 animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                 style={{ x, y, rotate, touchAction: 'none' }}
                 onDragStart={(e) => e.preventDefault()}
                 onClick={handleCardClick}
@@ -938,7 +1066,37 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                    {currentWord.id >= 10001 && onUpdateCustomWord && (
+                      <button
+                        type="button"
+                        id={`flashcard-edit-btn-${currentWord.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditTargetWord(currentWord);
+                        }}
+                        className="p-2 rounded-full text-slate-400 dark:text-slate-400 hover:text-[#007AFF] hover:bg-slate-900/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                        aria-label="単語を編集"
+                        title="単語を編集"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
+                    {currentWord.id >= 10001 && onDeleteCustomWord && (
+                      <button
+                        type="button"
+                        id={`flashcard-delete-btn-${currentWord.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteTargetWord(currentWord);
+                        }}
+                        className="p-2 rounded-full text-slate-400 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        aria-label="単語を削除"
+                        title="単語を削除"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       id="flashcard-speak-btn"
@@ -1084,6 +1242,27 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
             キーボード操作: ← わからない（★登録） / Space めくる / → わかる / Z 戻す / A 音声
           </p>
         </div>
+      )}
+
+      {onUpdateCustomWord && (
+        <EditCustomWordDialog
+          word={editTargetWord}
+          onOpenChange={(open) => {
+            if (!open) setEditTargetWord(null);
+          }}
+          onSave={onUpdateCustomWord}
+          onSaved={handleCustomWordUpdated}
+        />
+      )}
+
+      {onDeleteCustomWord && (
+        <DeleteCustomWordDialog
+          word={deleteTargetWord}
+          onOpenChange={(open) => {
+            if (!open) setDeleteTargetWord(null);
+          }}
+          onConfirm={handleCustomWordDeleted}
+        />
       )}
     </div>
   );

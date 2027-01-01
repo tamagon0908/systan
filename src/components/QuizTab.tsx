@@ -32,9 +32,14 @@ import {
   Flag,
   BarChart3,
   Loader2,
+  Pencil,
   Send,
+  Trash2,
 } from 'lucide-react';
-import { Word, QuizType, QuizQuestion, QuizSession, UserStats, AppTranslation, GlobalWordStatsMap } from '../types';
+import { AppLanguage, Word, QuizType, QuizQuestion, QuizSession, UserStats, AppTranslation, GlobalWordStatsMap } from '../types';
+import { getDueReviewWords } from '../lib/spacedRepetition';
+import { DailyGoalCard } from './DailyGoalCard';
+import { DeleteCustomWordDialog, EditCustomWordDialog } from './CustomWordDialogs';
 import { GlassCard } from './liquid-glass/glass-card';
 import { GlassButton } from './liquid-glass/glass-button';
 import { GlassTabs } from './liquid-glass/glass-tabs';
@@ -91,6 +96,8 @@ interface QuizTabProps {
   audioEnabled: boolean;
   setAudioEnabled: (enabled: boolean) => void;
   onToggleFavorite?: (wordId: number) => void;
+  onUpdateCustomWord?: (wordId: number, updates: Omit<Word, 'id' | 'chapter'>) => Word | null;
+  onDeleteCustomWord?: (wordId: number) => void;
   isActive?: boolean;
   t: AppTranslation;
 }
@@ -128,6 +135,13 @@ interface SprintSession {
 }
 
 const SPRINT_DURATION_MS = 30_000;
+const IGNORE_TRAILING_PERIOD_KEY = 'system_vocab_ignore_trailing_period';
+
+function stripTrailingPeriods(text: string): string {
+  const trimmed = text.trim();
+  const stripped = trimmed.replace(/\.+$/, '');
+  return stripped.length > 0 ? stripped : trimmed;
+}
 
 function shuffleList<T>(arr: T[]): T[] {
   const copy = [...arr];
@@ -180,6 +194,8 @@ export const QuizTab: React.FC<QuizTabProps> = ({
   audioEnabled,
   setAudioEnabled,
   onToggleFavorite,
+  onUpdateCustomWord,
+  onDeleteCustomWord,
   isActive = true,
   t,
 }) => {
@@ -192,6 +208,21 @@ export const QuizTab: React.FC<QuizTabProps> = ({
   const [selectedQuizType, setSelectedQuizType] = useState<QuizType>(QuizType.JP_TO_EN);
   const [prioritizeMissed, setPrioritizeMissed] = useState<boolean>(false);
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
+  const [ignoreTrailingPeriod, setIgnoreTrailingPeriod] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(IGNORE_TRAILING_PERIOD_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(IGNORE_TRAILING_PERIOD_KEY, String(ignoreTrailingPeriod));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [ignoreTrailingPeriod]);
 
   const [session, setSession] = useState<QuizSession | null>(null);
   const [typedAnswer, setTypedAnswer] = useState<string>('');
@@ -216,6 +247,8 @@ export const QuizTab: React.FC<QuizTabProps> = ({
   const [feedbackSubmitting, setFeedbackSubmitting] = useState<boolean>(false);
   const [feedbackError, setFeedbackError] = useState<string>('');
   const [quizFeedbackNotice, setQuizFeedbackNotice] = useState<string>('');
+  const [editTargetWord, setEditTargetWord] = useState<Word | null>(null);
+  const [deleteTargetWord, setDeleteTargetWord] = useState<Word | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const sprintInputRef = useRef<HTMLInputElement>(null);
@@ -682,6 +715,11 @@ export const QuizTab: React.FC<QuizTabProps> = ({
     [words, favoriteWordIdSet]
   );
 
+  const dueReviewWords = useMemo(
+    () => getDueReviewWords(words, stats.wordProgress),
+    [words, stats.wordProgress]
+  );
+
   const getCandidateWords = (): Word[] => {
     let base: Word[];
     if (selectedChapter === 'weak') {
@@ -756,6 +794,28 @@ export const QuizTab: React.FC<QuizTabProps> = ({
     setHasSubmitted(false);
   };
 
+  const startDueReviewQuiz = () => {
+    if (dueReviewWords.length === 0) return;
+    const finalWords = dueReviewWords.slice(0, Math.min(dueReviewWords.length, 20));
+    const questions: QuizQuestion[] = finalWords.map((word) =>
+      buildSingleQuestion(word, words, selectedQuizType)
+    );
+    quizStartedAtRef.current = Date.now();
+    setSession({
+      chapter: 'weak',
+      favoritesOnly: false,
+      quizType: selectedQuizType,
+      questions,
+      currentIndex: 0,
+      userAnswers: [],
+      isFinished: false,
+      score: 0,
+    });
+    setTypedAnswer('');
+    setSelectedOption(null);
+    setHasSubmitted(false);
+  };
+
   const handleSubmitAnswer = () => {
     if (!session || hasSubmitted) return;
     lastSubmitTimeRef.current = Date.now();
@@ -767,7 +827,11 @@ export const QuizTab: React.FC<QuizTabProps> = ({
     if (session.quizType === QuizType.JP_TO_EN) {
       const fullUsersGuess = typedAnswer.toLowerCase().trim();
       const actualCorrectWord = correctWordObj.word.toLowerCase().trim();
-      isCorrect = fullUsersGuess === actualCorrectWord;
+      if (ignoreTrailingPeriod) {
+        isCorrect = stripTrailingPeriods(fullUsersGuess) === stripTrailingPeriods(actualCorrectWord);
+      } else {
+        isCorrect = fullUsersGuess === actualCorrectWord;
+      }
     } else {
       isCorrect = selectedOption === currentQuestion.correctOptionIndex;
     }
@@ -931,7 +995,10 @@ export const QuizTab: React.FC<QuizTabProps> = ({
         const guess = sprintTyped.toLowerCase().trim();
         if (!guess) return;
         recordedUserAnswer = sprintTyped.trim();
-        isCorrect = guess === currentWord.word.toLowerCase().trim();
+        const actual = currentWord.word.toLowerCase().trim();
+        isCorrect = ignoreTrailingPeriod
+          ? stripTrailingPeriods(guess) === stripTrailingPeriods(actual)
+          : guess === actual;
       } else {
         if (choiceIdx === undefined) return;
         recordedUserAnswer = sprintSession.currentQuestion.options[choiceIdx] || '';
@@ -1013,6 +1080,160 @@ export const QuizTab: React.FC<QuizTabProps> = ({
     setSprintTyped('');
     setSprintRemainingMs(SPRINT_DURATION_MS);
   };
+
+  const updateQuestionWord = (q: QuizQuestion, updated: Word, quizType: QuizType): QuizQuestion => {
+    if (q.word.id !== updated.id) return q;
+    if (quizType === QuizType.EN_TO_JP && q.correctOptionIndex !== undefined) {
+      const nextOptions = q.options.slice();
+      if (q.correctOptionIndex >= 0 && q.correctOptionIndex < nextOptions.length) {
+        nextOptions[q.correctOptionIndex] = updated.meaning;
+      }
+      return { ...q, word: updated, options: nextOptions };
+    }
+    return { ...q, word: updated };
+  };
+
+  const handleCustomWordUpdated = (updated: Word) => {
+    setSession((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        questions: prev.questions.map((q) => updateQuestionWord(q, updated, prev.quizType)),
+      };
+    });
+
+    sprintDeckRef.current = sprintDeckRef.current.map((w) => (w.id === updated.id ? updated : w));
+    setSprintSession((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        pool: prev.pool.map((w) => (w.id === updated.id ? updated : w)),
+        currentQuestion: updateQuestionWord(prev.currentQuestion, updated, prev.quizType),
+        history: prev.history.map((item) =>
+          item.word.id === updated.id ? { ...item, word: updated } : item
+        ),
+      };
+    });
+
+    setQuizFeedbackNotice(`「${updated.word}」を更新しました。`);
+  };
+
+  const handleCustomWordDeleted = (target: Word) => {
+    onDeleteCustomWord?.(target.id);
+    setDeleteTargetWord(null);
+
+    if (session) {
+      const removedIndex = session.questions.findIndex((q) => q.word.id === target.id);
+      if (removedIndex !== -1) {
+        const nextQuestions = session.questions.filter((q) => q.word.id !== target.id);
+        if (nextQuestions.length === 0) {
+          quitSession();
+        } else {
+          const nextAnswers = session.userAnswers
+            .filter((ans) => ans.questionIndex !== removedIndex)
+            .map((ans) =>
+              ans.questionIndex > removedIndex
+                ? { ...ans, questionIndex: ans.questionIndex - 1 }
+                : ans
+            );
+          const nextScore = nextAnswers.filter((ans) => ans.isCorrect).length;
+          if (session.isFinished) {
+            setSession({
+              ...session,
+              questions: nextQuestions,
+              userAnswers: nextAnswers,
+              score: nextScore,
+            });
+          } else {
+            const nextIndex =
+              removedIndex < session.currentIndex
+                ? Math.max(0, session.currentIndex - 1)
+                : Math.min(session.currentIndex, nextQuestions.length - 1);
+            const shouldFinish =
+              removedIndex === session.currentIndex && session.currentIndex >= nextQuestions.length;
+            setSession({
+              ...session,
+              questions: nextQuestions,
+              userAnswers: nextAnswers,
+              score: nextScore,
+              currentIndex: shouldFinish ? nextQuestions.length : nextIndex,
+              isFinished: shouldFinish,
+            });
+            if (removedIndex === session.currentIndex) {
+              setTypedAnswer('');
+              setSelectedOption(null);
+              setHasSubmitted(false);
+            }
+          }
+        }
+      }
+    }
+
+    if (sprintSession) {
+      const nextPool = sprintSession.pool.filter((w) => w.id !== target.id);
+      sprintDeckRef.current = sprintDeckRef.current.filter((w) => w.id !== target.id);
+      if (sprintDeckIndexRef.current > sprintDeckRef.current.length) {
+        sprintDeckIndexRef.current = sprintDeckRef.current.length;
+      }
+      const nextHistory = sprintSession.history.filter((item) => item.word.id !== target.id);
+
+      if (sprintSession.isFinished) {
+        setSprintSession({
+          ...sprintSession,
+          pool: nextPool,
+          history: nextHistory,
+        });
+      } else if (sprintSession.currentQuestion.word.id === target.id) {
+        if (nextPool.length === 0) {
+          quitSprint();
+        } else {
+          const nextQ = drawNextSprintQuestion(nextPool, sprintSession.quizType, target.id);
+          setSprintTyped('');
+          if (audioEnabled && sprintSession.quizType === QuizType.EN_TO_JP) {
+            handleTTS(nextQ.word.word);
+          }
+          setSprintSession({
+            ...sprintSession,
+            pool: nextPool,
+            currentQuestion: nextQ,
+            history: nextHistory,
+          });
+        }
+      } else {
+        setSprintSession({
+          ...sprintSession,
+          pool: nextPool,
+          history: nextHistory,
+        });
+      }
+    }
+
+    setQuizFeedbackNotice(`「${target.word}」を削除しました。`);
+  };
+
+  const customWordDialogs = (
+    <>
+      {onUpdateCustomWord && (
+        <EditCustomWordDialog
+          word={editTargetWord}
+          onOpenChange={(open) => {
+            if (!open) setEditTargetWord(null);
+          }}
+          onSave={onUpdateCustomWord}
+          onSaved={handleCustomWordUpdated}
+        />
+      )}
+      {onDeleteCustomWord && (
+        <DeleteCustomWordDialog
+          word={deleteTargetWord}
+          onOpenChange={(open) => {
+            if (!open) setDeleteTargetWord(null);
+          }}
+          onConfirm={handleCustomWordDeleted}
+        />
+      )}
+    </>
+  );
 
   const activeQuestion = session?.questions[session.currentIndex];
   const activeWordObj = activeQuestion?.word;
@@ -1131,6 +1352,26 @@ export const QuizTab: React.FC<QuizTabProps> = ({
                             <Flag className="w-3.5 h-3.5" />
                           </button>
                         )}
+                        {item.word.id >= 10001 && onUpdateCustomWord && (
+                          <button
+                            type="button"
+                            onClick={() => setEditTargetWord(item.word)}
+                            className="p-1.5 rounded-lg text-slate-400 dark:text-slate-500 hover:text-[#007AFF] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
+                            title="単語を編集"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {item.word.id >= 10001 && onDeleteCustomWord && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTargetWord(item.word)}
+                            className="p-1.5 rounded-lg text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                            title="単語を削除"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onToggleFavorite?.(item.word.id)}
@@ -1213,6 +1454,7 @@ export const QuizTab: React.FC<QuizTabProps> = ({
           </div>
         </div>
         {quizFeedbackDialog}
+        {customWordDialogs}
       </div>
     );
   }
@@ -1359,17 +1601,41 @@ export const QuizTab: React.FC<QuizTabProps> = ({
               })()}
             </div>
 
-            {wordObj.id < 10001 && (
-              <button
-                type="button"
-                id={`sprint-report-word-btn-${wordObj.id}`}
-                onClick={() => openQuizReportModal(wordObj)}
-                className="absolute right-0 top-0 p-1.5 rounded-full text-slate-400 dark:text-slate-500 hover:text-[#007AFF] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
-                title="間違いを報告"
-              >
-                <Flag className="w-4 h-4" />
-              </button>
-            )}
+            <div className="absolute right-0 top-0 flex items-center gap-0.5">
+              {wordObj.id < 10001 && (
+                <button
+                  type="button"
+                  id={`sprint-report-word-btn-${wordObj.id}`}
+                  onClick={() => openQuizReportModal(wordObj)}
+                  className="p-1.5 rounded-full text-slate-400 dark:text-slate-500 hover:text-[#007AFF] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
+                  title="間違いを報告"
+                >
+                  <Flag className="w-4 h-4" />
+                </button>
+              )}
+              {wordObj.id >= 10001 && onUpdateCustomWord && (
+                <button
+                  type="button"
+                  id={`sprint-edit-word-btn-${wordObj.id}`}
+                  onClick={() => setEditTargetWord(wordObj)}
+                  className="p-1.5 rounded-full text-slate-400 dark:text-slate-500 hover:text-[#007AFF] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
+                  title="単語を編集"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+              )}
+              {wordObj.id >= 10001 && onDeleteCustomWord && (
+                <button
+                  type="button"
+                  id={`sprint-delete-word-btn-${wordObj.id}`}
+                  onClick={() => setDeleteTargetWord(wordObj)}
+                  className="p-1.5 rounded-full text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                  title="単語を削除"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
 
             {sprintSession.quizType === QuizType.EN_TO_JP ? (
               <div className="flex flex-wrap items-center justify-center gap-2.5 pt-0.5">
@@ -1396,13 +1662,19 @@ export const QuizTab: React.FC<QuizTabProps> = ({
             )}
           </div>
 
-          {sprintSession.quizType === QuizType.JP_TO_EN ? (
+          {sprintSession.quizType === QuizType.JP_TO_EN ? (() => {
+            const sprintTargetRaw = wordObj.word.trim();
+            const sprintTargetDisplay = ignoreTrailingPeriod
+              ? stripTrailingPeriods(sprintTargetRaw)
+              : sprintTargetRaw;
+            const sprintBlanksCount = sprintTargetDisplay.length;
+            return (
             <div className="space-y-3">
               <div
                 className="flex items-center flex-wrap gap-1 sm:gap-1.5 justify-center cursor-text select-none"
                 onClick={() => sprintInputRef.current?.focus()}
               >
-                {Array.from({ length: wordObj.word.trim().length }).map((_, index) => {
+                {Array.from({ length: sprintBlanksCount }).map((_, index) => {
                   const ch = sprintTyped.toLowerCase().charAt(index);
                   const isFilled = ch !== '';
                   const isFirstHint = index === 0 && !isFilled;
@@ -1417,7 +1689,7 @@ export const QuizTab: React.FC<QuizTabProps> = ({
                             : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-900/15 dark:border-white/15 text-transparent'
                       }`}
                     >
-                      {isFilled ? ch.toUpperCase() : isFirstHint ? wordObj.word.trim().charAt(0).toUpperCase() : ''}
+                      {isFilled ? ch.toUpperCase() : isFirstHint ? sprintTargetDisplay.charAt(0).toUpperCase() : ''}
                     </div>
                   );
                 })}
@@ -1435,10 +1707,11 @@ export const QuizTab: React.FC<QuizTabProps> = ({
                   onChange={(e) => {
                     const val = e.target.value
                       .replace(/，/g, ',')
+                      .replace(/．/g, '.')
                       .replace(/？/g, '?')
                       .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-                      .replace(/[^a-zA-Z0-9\s',?-]/g, '');
-                    if (val.length <= wordObj.word.trim().length) {
+                      .replace(/[^a-zA-Z0-9\s'.,?-]/g, '');
+                    if (val.length <= sprintTargetRaw.length) {
                       setSprintTyped(val);
                     }
                   }}
@@ -1490,7 +1763,8 @@ export const QuizTab: React.FC<QuizTabProps> = ({
                 </div>
               </div>
             </div>
-          ) : (
+            );
+          })() : (
             <div className="space-y-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {q.options.map((opt, idx) => (
@@ -1514,6 +1788,7 @@ export const QuizTab: React.FC<QuizTabProps> = ({
           )}
         </div>
         {quizFeedbackDialog}
+        {customWordDialogs}
       </div>
     );
   }
@@ -1568,6 +1843,14 @@ export const QuizTab: React.FC<QuizTabProps> = ({
     return (
       <div className="max-w-5xl mx-auto px-3 sm:px-6 py-2 sm:py-3">
         <div className="space-y-3 sm:space-y-3.5">
+          {/* Daily Study Goal & SM-2 Due Review Queue */}
+          <DailyGoalCard
+            language={t.quiz === '単語テスト' ? AppLanguage.JA : AppLanguage.EN}
+            dueCount={dueReviewWords.length}
+            variant="compact"
+            onStartDueReview={startDueReviewQuiz}
+          />
+
           {/* Mode Selector + Inline Sprint Summary */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-900/10 dark:border-white/10">
             <GlassTabs<QuizModeTab>
@@ -1957,6 +2240,30 @@ export const QuizTab: React.FC<QuizTabProps> = ({
                 </div>
               </div>
             )}
+
+            <div className="flex items-center justify-between gap-2.5 py-1 sm:col-span-2">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                  {t.quiz === '単語テスト'
+                    ? '末尾のピリオド（.）を省略許容'
+                    : 'Allow omitting trailing period (.)'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                  {t.quiz === '単語テスト'
+                    ? '記述問題で最後の「.」の枠をなくし、入力なしでも正解にします（例: etc. → etc）'
+                    : 'Hides the trailing "." slot and accepts answers without it (e.g. etc. → etc)'}
+                </p>
+              </div>
+              <div className="shrink-0">
+                <Switch
+                  checked={ignoreTrailingPeriod}
+                  onChange={setIgnoreTrailingPeriod}
+                  label=""
+                  color="#007AFF"
+                  size="sm"
+                />
+              </div>
+            </div>
           </div>
 
           {/* Start Action */}
@@ -2102,6 +2409,28 @@ export const QuizTab: React.FC<QuizTabProps> = ({
                           <Flag className="w-3.5 h-3.5" />
                         </button>
                       )}
+                      {q.word.id >= 10001 && onUpdateCustomWord && (
+                        <button
+                          type="button"
+                          id={`quiz-summary-edit-${q.word.id}`}
+                          onClick={() => setEditTargetWord(q.word)}
+                          className="p-1.5 rounded-lg text-slate-400 dark:text-slate-500 hover:text-[#007AFF] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
+                          title="単語を編集"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {q.word.id >= 10001 && onDeleteCustomWord && (
+                        <button
+                          type="button"
+                          id={`quiz-summary-delete-${q.word.id}`}
+                          onClick={() => setDeleteTargetWord(q.word)}
+                          className="p-1.5 rounded-lg text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                          title="単語を削除"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         id={`quiz-fav-btn-${q.word.id}`}
@@ -2168,6 +2497,7 @@ export const QuizTab: React.FC<QuizTabProps> = ({
           </div>
         </div>
         {quizFeedbackDialog}
+        {customWordDialogs}
       </div>
     );
   }
@@ -2180,7 +2510,8 @@ export const QuizTab: React.FC<QuizTabProps> = ({
     if (!activeWordObj) return null;
 
     const englishWord = activeWordObj.word.trim();
-    const blanksCount = englishWord.length;
+    const displayWord = ignoreTrailingPeriod ? stripTrailingPeriods(englishWord) : englishWord;
+    const blanksCount = displayWord.length;
     const typedCharList = typedAnswer.toLowerCase().split('');
 
     return (
@@ -2210,7 +2541,7 @@ export const QuizTab: React.FC<QuizTabProps> = ({
                       : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-900/15 dark:border-white/15 text-transparent'
                   }`}
                 >
-                  {isFilled ? charTyped.toUpperCase() : isFirstHint ? englishWord.charAt(0).toUpperCase() : ''}
+                  {isFilled ? charTyped.toUpperCase() : isFirstHint ? displayWord.charAt(0).toUpperCase() : ''}
                 </div>
               );
             })}
@@ -2230,10 +2561,11 @@ export const QuizTab: React.FC<QuizTabProps> = ({
               onChange={(e) => {
                 const val = e.target.value
                   .replace(/，/g, ',')
+                  .replace(/．/g, '.')
                   .replace(/？/g, '?')
                   .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-                  .replace(/[^a-zA-Z0-9\s',?-]/g, '');
-                if (val.length <= blanksCount) {
+                  .replace(/[^a-zA-Z0-9\s'.,?-]/g, '');
+                if (val.length <= englishWord.length) {
                   setTypedAnswer(val);
                 }
               }}
@@ -2448,6 +2780,28 @@ export const QuizTab: React.FC<QuizTabProps> = ({
                 <Flag className="w-4 h-4" />
               </button>
             )}
+            {activeWordObj.id >= 10001 && onUpdateCustomWord && (
+              <button
+                type="button"
+                id={`quiz-edit-word-btn-${activeWordObj.id}`}
+                onClick={() => setEditTargetWord(activeWordObj)}
+                className="p-1.5 rounded-full text-slate-400 dark:text-slate-500 hover:text-[#007AFF] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
+                title="単語を編集"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
+            )}
+            {activeWordObj.id >= 10001 && onDeleteCustomWord && (
+              <button
+                type="button"
+                id={`quiz-delete-word-btn-${activeWordObj.id}`}
+                onClick={() => setDeleteTargetWord(activeWordObj)}
+                className="p-1.5 rounded-full text-slate-400 dark:text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                title="単語を削除"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               id={`quiz-item-fav-${activeWordObj.id}`}
@@ -2564,6 +2918,7 @@ export const QuizTab: React.FC<QuizTabProps> = ({
         </div>
       </div>
       {quizFeedbackDialog}
+      {customWordDialogs}
     </div>
   );
 };

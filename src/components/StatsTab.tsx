@@ -36,6 +36,8 @@ import {
 import { GlassCard } from './liquid-glass/glass-card';
 import { GlassButton } from './liquid-glass/glass-button';
 import { GlassTabs } from './liquid-glass/glass-tabs';
+import { DailyGoalCard } from './DailyGoalCard';
+import { getDueReviewWords } from '../lib/spacedRepetition';
 import {
   GlassDialog,
   GlassDialogClose,
@@ -142,6 +144,10 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   }, [subTab, language]);
 
   const totalWordsCount = words.length;
+  const dueReviewCount = useMemo(
+    () => getDueReviewWords(words, stats.wordProgress).length,
+    [words, stats.wordProgress]
+  );
   const wordById = useMemo(() => {
     const map = new Map<number, Word>();
     for (const w of words) map.set(w.id, w);
@@ -421,6 +427,13 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       {/* ================= 1. OVERVIEW STATS ================= */}
       {subTab === 'overview' && (
         <div className="space-y-5">
+          {/* Daily Study Goal & 7-day Progress */}
+          <DailyGoalCard
+            language={language}
+            dueCount={dueReviewCount}
+            variant="full"
+          />
+
           {/* Expanded KPI Summary GlassCards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
             <GlassCard className="p-3.5 sm:p-5 rounded-[24px] min-w-0">

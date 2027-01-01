@@ -1286,9 +1286,10 @@ export const BattleTab: React.FC<BattleTabProps> = ({
                     onChange={(e) => {
                       const val = e.target.value
                         .replace(/，/g, ',')
+                        .replace(/．/g, '.')
                         .replace(/？/g, '?')
                         .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-                        .replace(/[^a-zA-Z0-9\s',?-]/g, '');
+                        .replace(/[^a-zA-Z0-9\s'.,?-]/g, '');
                       if (!prompt.letterCount || val.length <= prompt.letterCount) {
                         setTypedAnswer(val);
                       }

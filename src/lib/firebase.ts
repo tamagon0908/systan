@@ -56,6 +56,7 @@ import {
   MAX_VALID_SPRINT_SCORE,
   sanitizeStatsWithAnomalyCleanup,
 } from './anomalyDetector';
+import { mergeWordProgressEntry } from './spacedRepetition';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -285,6 +286,18 @@ export function sanitizeStatsForCloud(raw: UserStats): UserStats {
       if (typeof v.lastTested === 'string' && v.lastTested.length > 0) {
         entry.lastTested = v.lastTested.slice(0, 32);
       }
+      if (typeof v.nextReviewAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.nextReviewAt)) {
+        entry.nextReviewAt = v.nextReviewAt;
+      }
+      if (typeof v.intervalDays === 'number' && Number.isFinite(v.intervalDays) && v.intervalDays >= 1) {
+        entry.intervalDays = Math.min(365, Math.round(v.intervalDays));
+      }
+      if (typeof v.easeFactor === 'number' && Number.isFinite(v.easeFactor)) {
+        entry.easeFactor = Math.round(Math.min(3.0, Math.max(1.3, v.easeFactor)) * 100) / 100;
+      }
+      if (typeof v.repetitions === 'number' && Number.isFinite(v.repetitions) && v.repetitions >= 0) {
+        entry.repetitions = Math.min(1000, Math.floor(v.repetitions));
+      }
       wordProgress[id] = entry;
     }
   }
@@ -417,14 +430,7 @@ export function mergeStatsForCloudSignIn(
     if (!remoteProg) {
       mergedWordProgress[id] = localProg;
     } else {
-      mergedWordProgress[id] = {
-        correctCount: Math.max(remoteProg.correctCount, localProg.correctCount),
-        incorrectCount: Math.max(remoteProg.incorrectCount, localProg.incorrectCount),
-        lastTested:
-          (localProg.lastTested || '') >= (remoteProg.lastTested || '')
-            ? localProg.lastTested || remoteProg.lastTested
-            : remoteProg.lastTested,
-      };
+      mergedWordProgress[id] = mergeWordProgressEntry(remoteProg, localProg);
     }
   }
 
@@ -525,14 +531,7 @@ export function mergeStatsForCloudSignIn(
       if (!existingProg) {
         finalWordProgress[targetId] = localProg;
       } else {
-        finalWordProgress[targetId] = {
-          correctCount: Math.max(existingProg.correctCount, localProg.correctCount),
-          incorrectCount: Math.max(existingProg.incorrectCount, localProg.incorrectCount),
-          lastTested:
-            (localProg.lastTested || '') >= (existingProg.lastTested || '')
-              ? localProg.lastTested || existingProg.lastTested
-              : existingProg.lastTested,
-        };
+        finalWordProgress[targetId] = mergeWordProgressEntry(existingProg, localProg);
       }
     }
   } else if (secondaryIdRemap.size > 0) {
@@ -541,14 +540,7 @@ export function mergeStatsForCloudSignIn(
       if (!remProg) continue;
       const existingProg = finalWordProgress[targetId];
       finalWordProgress[targetId] = existingProg
-        ? {
-            correctCount: Math.max(existingProg.correctCount, remProg.correctCount),
-            incorrectCount: Math.max(existingProg.incorrectCount, remProg.incorrectCount),
-            lastTested:
-              (remProg.lastTested || '') >= (existingProg.lastTested || '')
-                ? remProg.lastTested || existingProg.lastTested
-                : existingProg.lastTested,
-          }
+        ? mergeWordProgressEntry(existingProg, remProg)
         : remProg;
     }
   }
